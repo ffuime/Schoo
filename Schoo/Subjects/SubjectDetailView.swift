@@ -11,6 +11,7 @@ struct SubjectDetailView: View {
     @State private var editingMemo: Memo?
     @State private var editingEntry: ExamEntry?
     @State private var showEdit = false
+    @State private var dialog: ChoiceDialog?
 
     var body: some View {
         let open = subject.openTasks
@@ -34,6 +35,16 @@ struct SubjectDetailView: View {
                     Text(slots.map { "\(D.weekdays[$0.weekday - 1])\($0.index)" }.joined(separator: "・"))
                         .font(.seed(13, .bold))
                         .foregroundStyle(.secondary)
+                }
+                if !subject.bringList.isEmpty {
+                    LabeledContent("いつもの持ち物", value: subject.bringList.joined(separator: "、"))
+                        .font(.seed(14))
+                }
+                let done = (subject.tasks ?? []).filter { !$0.isOpen && !$0.trashed }
+                if !done.isEmpty {
+                    let onTime = done.filter(\.submittedOnTime).count
+                    LabeledContent("提出した課題", value: "\(done.count)件（期限内 \(onTime)件）")
+                        .font(.seed(14))
                 }
             }
 
@@ -101,6 +112,7 @@ struct SubjectDetailView: View {
                 }
             }
         }
+        .listStyle(.plain)
         .navigationTitle(subject.label)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -108,16 +120,19 @@ struct SubjectDetailView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showEdit = true } label: { Icon("Edit", size: 22).foregroundStyle(Color.primary) }
                     .accessibilityLabel("科目を編集")
-                Menu {
-                    Button { draft = TaskDraft(kind: .task, subject: subject) } label: { Label("課題を追加", image: "Bookmark2") }
-                    Button { draft = TaskDraft(kind: .todo, subject: subject) } label: { Label("ToDoを追加", image: "TickSquare") }
-                    Button { newMemo = true } label: { Label("メモを追加", image: "PenNib") }
+                Button {
+                    dialog = ChoiceDialog(title: "\(subject.name)に追加", choices: [
+                        DialogChoice(title: "課題") { draft = TaskDraft(kind: .task, subject: subject) },
+                        DialogChoice(title: "ToDo") { draft = TaskDraft(kind: .todo, subject: subject) },
+                        DialogChoice(title: "メモ") { newMemo = true }
+                    ])
                 } label: {
                     Icon("Plus", size: 24).foregroundStyle(Color.primary)
                 }
                 .accessibilityLabel("追加")
             }
         }
+        .choiceDialog($dialog)
         .sheet(item: $selected) { TaskDetailView(task: $0) }
         .sheet(item: $draft) { TaskEditView(draft: $0) }
         .sheet(isPresented: $newMemo) { MemoEditView(subject: subject) }

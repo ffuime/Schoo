@@ -15,6 +15,9 @@ enum FindScope: String, CaseIterable, Identifiable {
 }
 
 struct SearchView: View {
+    @Environment(Router.self) private var router
+    @AppStorage("search.history") private var historyRaw = ""
+    @State private var path: [Subject] = []
     @Query(filter: #Predicate<TaskItem> { $0.trashed == false }, sort: \TaskItem.createdAt, order: .reverse) private var tasks: [TaskItem]
     @Query(sort: \Memo.createdAt, order: .reverse) private var memos: [Memo]
     @Query private var entries: [ExamEntry]
@@ -27,19 +30,35 @@ struct SearchView: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        NavigationStack {
-            List {
-                if q.isEmpty {
-                    recent
-                } else {
-                    results(q)
+        NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
+                List {
+                    Color.clear.frame(height: 0).id("top")
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                    if q.isEmpty {
+                        recent
+                    } else {
+                        results(q)
+                    }
+                }
+                .onChange(of: router.reselect[.search]) {
+                    if path.isEmpty {
+                        withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
+                    } else {
+                        path.removeAll()
+                    }
                 }
             }
+            .listStyle(.plain)
+
             .navigationTitle("検索")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "課題・メモ・テスト範囲を検索")
             .searchScopes($scope, activation: .onSearchPresentation) {
                 ForEach(FindScope.allCases) { Text($0.label).tag($0) }
             }
+            .onSubmit(of: .search) { remember(query.trimmingCharacters(in: .whitespaces)) }
             .navigationDestination(for: Subject.self) { SubjectDetailView(subject: $0) }
         }
         .sheet(item: $selected) { TaskDetailView(task: $0) }
@@ -49,8 +68,44 @@ struct SearchView: View {
 
     // MARK: 何も入れていないとき
 
+    private var history: [String] {
+        historyRaw.split(separator: "\n").map(String.init)
+    }
+
+    private func remember(_ q: String) {
+        guard !q.isEmpty else { return }
+        historyRaw = ([q] + history.filter { $0 != q }).prefix(8).joined(separator: "\n")
+    }
+
     @ViewBuilder
     private var recent: some View {
+        if !history.isEmpty {
+            Section {
+                ForEach(history, id: \.self) { h in
+                    Button { query = h } label: {
+                        HStack(spacing: 10) {
+                            Icon("History", size: 18).foregroundStyle(.secondary)
+                            Text(h).font(.seed(15))
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onDelete { idx in
+                    var h = history
+                    h.remove(atOffsets: idx)
+                    historyRaw = h.joined(separator: "\n")
+                }
+            } header: {
+                HStack {
+                    Text("最近の検索")
+                    Spacer()
+                    Button("消去") { withAnimation(.snappy) { historyRaw = "" } }
+                        .font(.seed(13, .bold))
+                }
+            }
+        }
         Section("科目から探す") {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {

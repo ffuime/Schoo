@@ -15,6 +15,7 @@ struct TaskDraft: Identifiable {
     var memo = ""
     var imageData: Data?
     var ocrText = ""
+    var rule: RepeatRule = .none
     var candidate: Candidate?
 
     init(kind: TaskKind = .task, title: String = "", subject: Subject? = nil, due: Date? = D.endOfDay(D.add(1))) {
@@ -41,6 +42,7 @@ struct TaskEditView: View {
     @Environment(ToastCenter.self) private var toast
     @Query(sort: \Subject.order) private var subjects: [Subject]
     @FocusState private var titleFocused: Bool
+    @State private var emptyAlert = false
 
     init(draft: TaskDraft) {
         _draft = State(initialValue: draft)
@@ -92,11 +94,23 @@ struct TaskEditView: View {
                     Picker("予想時間", selection: $draft.est) {
                         ForEach([10, 15, 20, 30, 45, 60, 90, 120], id: \.self) { Text("\($0)分").tag($0) }
                     }
+                    .pickerStyle(.navigationLink)
                     if draft.kind == .task {
                         Picker("提出方法", selection: $draft.how) {
                             ForEach(TaskItem.hows, id: \.self) { Text($0).tag($0) }
                         }
+                        .pickerStyle(.navigationLink)
                         TextField("提出先（例：朝のSHR前に職員室）", text: $draft.place)
+                    }
+                    if draft.hasDue {
+                        Picker("繰り返し", selection: $draft.rule) {
+                            ForEach(RepeatRule.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.navigationLink)
+                    }
+                } footer: {
+                    if draft.rule != .none {
+                        Text("提出済みにすると、次の回（\(draft.rule.label)）が自動で追加されます。")
                     }
                 }
                 Section("メモ") {
@@ -123,20 +137,24 @@ struct TaskEditView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("追加") { save() }
-                        .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+            .alert("題名を入れてください", isPresented: $emptyAlert) {
+                Button("OK", role: .cancel) { titleFocused = true }
             }
             .onAppear { if draft.title.isEmpty { titleFocused = true } }
         }
     }
 
     private func save() {
+        guard !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { emptyAlert = true; return }
         let t = TaskItem(title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines), kind: draft.kind,
                          subject: draft.subject, due: draft.hasDue ? draft.due : nil, est: draft.est)
         t.how = draft.kind == .task ? draft.how : ""
         t.place = draft.place
         t.memo = draft.memo
         t.imageData = draft.imageData
+        t.rule = draft.hasDue ? draft.rule : .none
         context.insert(t)
         if let c = draft.candidate { context.delete(c) }
         toast.show("「\(t.title)」を追加しました")
@@ -153,9 +171,14 @@ struct SubjectPicker: View {
         Picker("科目", selection: $selection) {
             Text("なし").tag(Subject?.none)
             ForEach(subjects) { s in
-                Text(s.name).tag(Subject?.some(s))
+                HStack(spacing: 8) {
+                    SubjectDot(color: s.color)
+                    Text(s.name)
+                }
+                .tag(Subject?.some(s))
             }
         }
+        .pickerStyle(.navigationLink)
     }
 }
 
@@ -199,7 +222,7 @@ struct QuickAddView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") { save() }.disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("追加") { save() }
                 }
             }
         }
@@ -208,7 +231,7 @@ struct QuickAddView: View {
     }
 
     private func save() {
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { focused = true; return }
         let p = QuickParser.parse(text, subjects: subjects)
         context.insert(TaskItem(title: p.title, subject: p.subject, due: p.due))
         toast.show("「\(p.title)」を追加しました")

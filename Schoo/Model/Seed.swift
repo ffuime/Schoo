@@ -22,6 +22,7 @@ enum Seed {
         try? context.delete(model: Period.self)
         try? context.delete(model: Candidate.self)
         try? context.delete(model: BringItem.self)
+        try? context.delete(model: StudySession.self)
         try? context.delete(model: Subject.self)
         try? context.save()
     }
@@ -93,7 +94,7 @@ enum Seed {
         task("LANDMARK ワーク", "英コミュII", due: 6, est: 45)
         task("英作文「将来の夢」", "英コミュII", due: 6, est: 30, how: "Classroom", memo: "120語以上")
         task("地学基礎 観察レポート", "地学", due: 4, est: 50, how: "Classroom")
-        task("古文単語 p.40-50 を覚える", "古典", due: 2, est: 20, kind: .todo, rep: "毎週月曜")
+        task("古文単語 p.40-50 を覚える", "古典", due: 2, est: 20, kind: .todo, rep: "毎週")
         task("進路希望調査票を書く", nil, due: nil, est: 15, kind: .todo)
         task("数学II 課題プリント3", "数学II", due: -2, status: .done, submitted: -2)
         task("化学基礎 実験プリント", "化学", due: -3, status: .done, submitted: -1)
@@ -152,6 +153,24 @@ enum Seed {
         let next = (1...7).map { D.add($0, to: now) }.first { table[D.weekday($0)] != nil } ?? D.add(1, to: now)
         context.insert(BringItem(title: "体操服", note: "体育あり", day: next))
         context.insert(BringItem(title: "三者面談の日程表", note: "保護者に書いてもらう", day: next))
+
+        // いつもの持ち物
+        s["体育"]?.bring = "体操服\n体育館シューズ"
+        s["化学"]?.bring = "白衣\nゴーグル"
+        s["数学II"]?.bring = "数学ワーク\n関数電卓"
+        s["英コミュII"]?.bring = "LANDMARK\n電子辞書"
+
+        // 勉強時間
+        let study: [(Int, String, String, Int)] = [
+            (-6, "数学ワーク", "数学II", 40), (-5, "英単語", "英コミュII", 25), (-5, "世界史 復習", "世界史", 30),
+            (-4, "化学 計算", "化学", 45), (-3, "古文単語", "古典", 20), (-2, "数学ワーク", "数学II", 50),
+            (-1, "世界史 小レポート", "世界史", 35), (-1, "英作文", "英コミュII", 25)
+        ]
+        for x in study {
+            let full = s[x.2]?.name ?? ""
+            context.insert(StudySession(title: x.1, subjectName: full,
+                                        start: D.at(D.add(x.0, to: now), hour: 20), minutes: x.3))
+        }
 
         // 取り込み待ち
         context.insert(Candidate(title: "地学基礎 プリント No.12", subjectName: "地学基礎", due: day(5),

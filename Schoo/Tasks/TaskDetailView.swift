@@ -11,6 +11,7 @@ struct TaskDetailView: View {
     @Query(sort: \Subject.order) private var subjects: [Subject]
     @State private var newSub = ""
     @State private var showImage = false
+    @State private var subCount = 0
 
     var body: some View {
         NavigationStack {
@@ -76,14 +77,21 @@ struct TaskDetailView: View {
                     Picker("予想時間", selection: $task.estMinutes) {
                         ForEach([10, 15, 20, 30, 45, 60, 90, 120], id: \.self) { Text("\($0)分").tag($0) }
                     }
+                    .pickerStyle(.navigationLink)
                     if task.kind == .task {
                         Picker("提出方法", selection: $task.how) {
                             Text("未設定").tag("")
                             ForEach(TaskItem.hows, id: \.self) { Text($0).tag($0) }
                         }
+                        .pickerStyle(.navigationLink)
                         TextField("提出先", text: $task.place)
                     }
-                    TextField("繰り返し（例：毎週月曜）", text: $task.repeatRule)
+                    if task.due != nil {
+                        Picker("繰り返し", selection: Binding(get: { task.rule }, set: { task.rule = $0 })) {
+                            ForEach(RepeatRule.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.navigationLink)
+                    }
                     if let s = task.submittedAt {
                         LabeledContent("提出日") {
                             HStack(spacing: 6) {
@@ -142,13 +150,13 @@ struct TaskDetailView: View {
                 Section {
                     if task.isOpen {
                         Button {
-                            timer.start(name: task.title, minutes: task.estMinutes)
+                            timer.start(name: task.title, subject: task.subject?.name ?? "", minutes: task.estMinutes)
                             if task.status == .todo { task.status = .doing }
                             toast.show("「\(task.title)」のタイマーを開始しました")
                             dismiss()
                         } label: { Label("タイマーを開始（\(task.estMinutes)分）", image: "Stopwatch") }
                         Button {
-                            TaskActions.submit(task, toast: toast)
+                            TaskActions.submit(task, toast: toast, context: context)
                             dismiss()
                         } label: { Label("提出済みにする", image: "TickSquare") }
                     } else {
@@ -172,6 +180,7 @@ struct TaskDetailView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
             }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: subCount)
         .fullScreenCover(isPresented: $showImage) {
             if let data = task.imageData, let img = UIImage(data: data) {
                 ImageViewer(image: img)
@@ -205,8 +214,11 @@ struct TaskDetailView: View {
         let t = newSub.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return }
         let st = SubTask(title: t, order: (task.subtasks ?? []).count)
-        context.insert(st)
-        st.task = task
+        withAnimation(.snappy) {
+            context.insert(st)
+            st.task = task
+        }
+        subCount += 1
         newSub = ""
     }
 }

@@ -28,6 +28,7 @@ enum TaskSort: String, CaseIterable, Identifiable {
 }
 
 struct TasksView: View {
+    @Environment(Router.self) private var router
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toast
     @Query(filter: #Predicate<TaskItem> { $0.trashed == false }, sort: \TaskItem.createdAt) private var tasks: [TaskItem]
@@ -44,7 +45,7 @@ struct TasksView: View {
     @State private var selected: TaskItem?
     @State private var draft: TaskDraft?
     @State private var showQuick = false
-    @State private var postponing: TaskItem?
+    @State private var dialog: ChoiceDialog?
     @State private var submitCount = 0
 
     private var sort: TaskSort { TaskSort(rawValue: sortRaw) ?? .due }
@@ -53,46 +54,41 @@ struct TasksView: View {
         let open = tasks.filter(\.isOpen)
         let overdue = open.filter { ($0.dueOffset() ?? 0) < 0 }.count
         NavigationStack {
-            List {
-                controls(open)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                if (filter == .open || filter == .all) && day == nil && !inbox.isEmpty {
-                    inboxCard
+            ScrollViewReader { proxy in
+                List {
+                    controls(open)
+                        .id("top")
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 12, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                    if (filter == .open || filter == .all) && day == nil && !inbox.isEmpty {
+                        inboxSection
+                    }
+                    listBody
+                    if filter == .open && day == nil {
+                        StatsCard(tasks: tasks)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 24, leading: 20, bottom: 24, trailing: 20))
+                    }
                 }
-                listBody
-                if filter == .open && day == nil {
-                    StatsCard(tasks: tasks)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 24, trailing: 16))
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(Color.page)
+                .onChange(of: router.reselect[.tasks]) {
+                    withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(Color.page)
             .navigationTitle("課題")
             .navigationSubtitle("未提出 \(open.count)件 ・ 期限切れ \(overdue)件")
             .toolbar {
                 // 2つ並ぶのでピル（グループ）にする
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("並び替え", selection: $sortRaw) {
-                            ForEach(TaskSort.allCases) { Text($0.label).tag($0.rawValue) }
-                        }
-                    } label: {
+                    Button { askSort() } label: {
                         Icon("Sort", size: 22).foregroundStyle(Color.primary)
                     }
-                    .accessibilityLabel("並び替え")
-                    Menu {
-                        Button { draft = TaskDraft() } label: { Label("手入力", image: "Edit") }
-                        Button { showQuick = true } label: { Label("一行で追加", image: "MagicStar") }
-                        Button { draft = TaskDraft(kind: .todo) } label: { Label("ToDoを追加", image: "ListCheck") }
-                    } label: {
+                    .accessibilityLabel("並び替え（\(sort.label)）")
+                    Button { askAdd() } label: {
                         Icon("Plus", size: 24).foregroundStyle(Color.primary)
                     }
                     .accessibilityLabel("課題を追加")
@@ -102,16 +98,33 @@ struct TasksView: View {
         .sheet(item: $selected) { TaskDetailView(task: $0) }
         .sheet(item: $draft) { TaskEditView(draft: $0) }
         .sheet(isPresented: $showQuick) { QuickAddView() }
-        .confirmationDialog("いつに延期しますか？", isPresented: Binding(
-            get: { postponing != nil }, set: { if !$0 { postponing = nil } }), titleVisibility: .visible) {
-            ForEach([1, 3, 7], id: \.self) { n in
-                Button(n == 1 ? "明日" : (n == 7 ? "1週間後" : "\(n)日後")) {
-                    if let t = postponing { TaskActions.postpone(t, days: n, toast: toast) }
-                    postponing = nil
-                }
-            }
-        }
+        .choiceDialog($dialog)
         .sensoryFeedback(.success, trigger: submitCount)
+        .sensoryFeedback(.selection, trigger: sortRaw)
+    }
+
+    private func askSort() {
+        dialog = ChoiceDialog(title: "並び替え", message: "いまは「\(sort.label)」です", choices: TaskSort.allCases.map { x in
+            DialogChoice(title: x == sort ? "✓ \(x.label)" : x.label) {
+                withAnimation(.snappy) { sortRaw = x.rawValue }
+            }
+        })
+    }
+
+    private func askAdd() {
+        dialog = ChoiceDialog(title: "追加", choices: [
+            DialogChoice(title: "課題を手入力") { draft = TaskDraft() },
+            DialogChoice(title: "一行で追加") { showQuick = true },
+            DialogChoice(title: "ToDoを追加") { draft = TaskDraft(kind: .todo) }
+        ])
+    }
+
+    private func askPostpone(_ t: TaskItem) {
+        dialog = ChoiceDialog(title: "いつに延期しますか？", choices: [1, 3, 7].map { n in
+            DialogChoice(title: n == 1 ? "明日" : (n == 7 ? "1週間後" : "\(n)日後")) {
+                TaskActions.postpone(t, days: n, toast: toast)
+            }
+        })
     }
 
     // MARK: 上の操作（状態・週・科目）
@@ -161,55 +174,56 @@ struct TasksView: View {
 
     // MARK: 取り込み待ち
 
-    private var inboxCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            FoldHeader(title: "取り込み待ち", icon: "MagicStar", count: inbox.count, tint: .brand, size: 17, open: $inboxOpen)
-            if inboxOpen {
-                ForEach(inbox) { c in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Divider()
-                        Text(c.title).font(.seed(15, .bold))
-                        HStack(spacing: 4) {
-                            Text(subjects.first { $0.name == c.subjectName }?.label ?? "科目なし")
-                            Text("・")
-                            if let d = c.due {
-                                Text("期限 \(D.mdw(d))")
-                            } else {
-                                Text("期限を読み取れませんでした").foregroundStyle(Color.warn).font(.seed(12, .bold))
-                            }
+    @ViewBuilder
+    private var inboxSection: some View {
+        FoldHeader(title: "取り込み待ち", icon: "MagicStar", count: inbox.count, tint: .brand, size: 17, open: $inboxOpen)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 20))
+        if inboxOpen {
+            ForEach(inbox) { c in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(c.title).font(.seed(15, .bold))
+                    HStack(spacing: 4) {
+                        Text(subjects.first { $0.name == c.subjectName }?.label ?? "科目なし")
+                        Text("・")
+                        if let d = c.due {
+                            Text("期限 \(D.mdw(d))")
+                        } else {
+                            Text("期限を読み取れませんでした").foregroundStyle(Color.warn).font(.seed(12, .bold))
                         }
-                        .font(.seed(12))
-                        .foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            Button("追加") { accept(c) }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(c.due == nil)
-                            Button("直して追加") { draft = TaskDraft(candidate: c, subjects: subjects) }
-                                .buttonStyle(.bordered)
-                            Spacer()
-                            Button {
-                                withAnimation(.snappy) { context.delete(c) }
-                                toast.show("取り込み候補を捨てました")
-                            } label: {
-                                Icon("Trash", size: 20).foregroundStyle(.secondary).frame(width: 36, height: 36)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("捨てる")
-                        }
-                        .font(.seed(13, .bold))
-                        .buttonBorderShape(.capsule)
-                        .padding(.top, 2)
                     }
-                    .padding(.vertical, 4)
+                    .font(.seed(12))
+                    .foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        Button("追加") {
+                            if c.due == nil {
+                                draft = TaskDraft(candidate: c, subjects: subjects)
+                            } else {
+                                accept(c)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("直して追加") { draft = TaskDraft(candidate: c, subjects: subjects) }
+                            .buttonStyle(.bordered)
+                        Spacer()
+                        Button {
+                            withAnimation(.snappy) { context.delete(c) }
+                            toast.show("取り込み候補を捨てました")
+                        } label: {
+                            Icon("Trash", size: 20).foregroundStyle(.secondary).frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("捨てる")
+                    }
+                    .font(.seed(13, .bold))
+                    .buttonBorderShape(.capsule)
+                    .padding(.top, 2)
                 }
+                .padding(.vertical, 6)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color.brand.opacity(0.08))
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.brand.opacity(0.25), lineWidth: 1))
         }
     }
 
@@ -288,7 +302,7 @@ struct TasksView: View {
                 set: { if $0 { folded.remove(key) } else { folded.insert(key) } }))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 2, trailing: 20))
+                .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 2, trailing: 20))
             if !folded.contains(key) {
                 ForEach(items) { row($0) }
             }
@@ -298,14 +312,14 @@ struct TasksView: View {
     private func row(_ t: TaskItem) -> some View {
         Button { selected = t } label: { TaskRow(task: t) }
             .buttonStyle(.plain)
-            .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 17 }
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 if t.isOpen {
                     Button {
                         submitCount += 1
-                        TaskActions.submit(t, toast: toast)
+                        TaskActions.submit(t, toast: toast, context: context)
                     } label: { Label("提出済み", image: "TickSquare-fill") }
                     .tint(Color.ok)
                 }
@@ -313,14 +327,14 @@ struct TasksView: View {
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) { TaskActions.trash(t, toast: toast) } label: { Label("削除", image: "Trash") }
                 if t.isOpen {
-                    Button { postponing = t } label: { Label("延期", image: "CalendarAdd") }
+                    Button { askPostpone(t) } label: { Label("延期", image: "CalendarAdd") }
                         .tint(Color.warn)
                 }
             }
             .contextMenu {
                 if t.isOpen {
-                    Button { submitCount += 1; TaskActions.submit(t, toast: toast) } label: { Label("提出済みにする", image: "TickSquare") }
-                    Button { postponing = t } label: { Label("延期する", image: "CalendarAdd") }
+                    Button { submitCount += 1; TaskActions.submit(t, toast: toast, context: context) } label: { Label("提出済みにする", image: "TickSquare") }
+                    Button { askPostpone(t) } label: { Label("延期する", image: "CalendarAdd") }
                 }
                 Button { TaskActions.duplicate(t, context: context, toast: toast) } label: { Label("複製する", image: "Copy") }
                 Button(role: .destructive) { TaskActions.trash(t, toast: toast) } label: { Label("削除する", image: "Trash") }
@@ -356,11 +370,8 @@ struct TaskRow: View {
             trailing
         }
         .padding(.vertical, 12)
-        .padding(.leading, 12)
-        .padding(.trailing, 14)
         .fixedSize(horizontal: false, vertical: true)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.card))
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .contentShape(Rectangle())
     }
 
     private var meta: some View {
@@ -374,8 +385,8 @@ struct TaskRow: View {
                 }
             }
             if task.imageData != nil { Icon("Paperclip", size: 13).accessibilityLabel("画像あり") }
-            if !task.repeatRule.isEmpty {
-                HStack(spacing: 3) { Icon("Repeat", size: 13); Text(task.repeatRule) }
+            if task.rule != .none {
+                HStack(spacing: 3) { Icon("Repeat", size: 13); Text(task.rule.label) }
             }
             if task.status == .doing {
                 Text("作業中").foregroundStyle(Color.brand).fontWeight(.bold)
@@ -427,13 +438,13 @@ struct WeekStrip: View {
                     withAnimation(.snappy) { selected = on ? nil : o }
                 } label: {
                     VStack(spacing: 2) {
-                        Text(o == 0 ? "今日" : D.w(d)).font(.seed(10)).foregroundStyle(on ? Color.white : Color.secondary)
+                        Text(o == 0 ? "今日" : D.w(d)).font(.seed(10)).foregroundStyle(on ? Color(.systemBackground) : Color.secondary)
                         Text("\(D.cal.component(.day, from: d))")
                             .font(.seed(17, .heavy))
-                            .foregroundStyle(on ? Color.white : (wd == 1 ? Color.danger : (wd == 7 ? Color.blue : Color.primary)))
+                            .foregroundStyle(on ? Color(.systemBackground) : (wd == 1 ? Color.danger : (wd == 7 ? Color.blue : Color.primary)))
                         HStack(spacing: 2) {
                             ForEach(0..<min(n, 3), id: \.self) { _ in
-                                Circle().fill(on ? Color.white : Color.brand).frame(width: 5, height: 5)
+                                Circle().fill(on ? Color(.systemBackground) : Color.brand).frame(width: 5, height: 5)
                             }
                         }
                         .frame(height: 5)
@@ -470,7 +481,6 @@ struct StatsCard: View {
             stat("\(pct)%", "期限内に提出できた割合")
             stat("\(submitted.count)件", "これまでに提出した課題")
         }
-        .card(padding: 14)
     }
 
     private func stat(_ v: String, _ l: String) -> some View {

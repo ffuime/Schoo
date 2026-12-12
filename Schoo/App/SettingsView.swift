@@ -9,6 +9,12 @@ struct SettingsView: View {
     @Query private var subjects: [Subject]
     @AppStorage("remindEve") private var remindEve = true
     @AppStorage("remindMorning") private var remindMorning = true
+    @AppStorage("remindEveMin") private var remindEveMin = 20 * 60
+    @AppStorage("remindMorningMin") private var remindMorningMin = 7 * 60
+    @AppStorage("appearance") private var appearance = Appearance.system.rawValue
+    @AppStorage("timer.defaultMinutes") private var timerMinutes = 25
+    @Query(sort: \Exam.start) private var exams: [Exam]
+    @Query private var sessions: [StudySession]
     @State private var confirmDelete = false
 
     private var version: String {
@@ -20,12 +26,31 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("外観") {
+                    Picker("外観", selection: $appearance) {
+                        ForEach(Appearance.allCases) { a in
+                            Text(a == .system ? "自動" : a.label).tag(a.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
                 Section("時間割") {
                     NavigationLink("チャイムの時刻") { BellEditor() }
                 }
+                Section("タイマー") {
+                    Stepper("はじめの長さ　\(timerMinutes)分", value: $timerMinutes, in: 5...120, step: 5)
+                }
                 Section {
-                    Toggle("期限の前日 20:00", isOn: $remindEve)
-                    Toggle("期限の当日 7:00", isOn: $remindMorning)
+                    Toggle("期限の前日", isOn: $remindEve.animation())
+                    if remindEve {
+                        DatePicker("時刻", selection: minuteBinding($remindEveMin), displayedComponents: .hourAndMinute)
+                    }
+                    Toggle("期限の当日", isOn: $remindMorning.animation())
+                    if remindMorning {
+                        DatePicker("時刻", selection: minuteBinding($remindMorningMin), displayedComponents: .hourAndMinute)
+                    }
                 } header: {
                     Text("通知")
                 } footer: {
@@ -46,6 +71,9 @@ struct SettingsView: View {
                             toast.show("サンプルデータを入れました")
                         }
                     }
+                    ShareLink(item: exportText, preview: SharePreview("Schoo のデータ")) {
+                        Label("データを書き出す（JSON）", image: "Export")
+                    }
                     Button("すべてのデータを削除", role: .destructive) { confirmDelete = true }
                 }
                 Section("このアプリについて") {
@@ -62,7 +90,8 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
             }
-            .confirmationDialog("すべてのデータを削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .alert("すべてのデータを削除しますか？", isPresented: $confirmDelete) {
+                Button("やめる", role: .cancel) {}
                 Button("削除する", role: .destructive) {
                     dismiss()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -75,6 +104,52 @@ struct SettingsView: View {
             }
             .onChange(of: remindEve) { Reminders.refresh(tasks) }
             .onChange(of: remindMorning) { Reminders.refresh(tasks) }
+            .onChange(of: remindEveMin) { Reminders.refresh(tasks) }
+            .onChange(of: remindMorningMin) { Reminders.refresh(tasks) }
         }
+        .preferredColorScheme((Appearance(rawValue: appearance) ?? .system).scheme)
+    }
+
+    private func minuteBinding(_ b: Binding<Int>) -> Binding<Date> {
+        Binding(
+            get: { D.at(.now, hour: b.wrappedValue / 60, minute: b.wrappedValue % 60) },
+            set: { b.wrappedValue = D.minutes($0) })
+    }
+
+    /// バックアップ用の JSON
+    private var exportText: String {
+        let iso = ISO8601DateFormatter()
+        func d(_ x: Date?) -> Any {
+            if let x { return iso.string(from: x) }
+            return NSNull()
+        }
+        func n(_ x: Double?) -> Any {
+            if let x { return x }
+            return NSNull()
+        }
+        let obj: [String: Any] = [
+            "app": "Schoo",
+            "exportedAt": iso.string(from: .now),
+            "subjects": subjects.map { s -> [String: Any] in ["name": s.name, "short": s.short, "color": s.colorHex,
+                                        "room": s.room, "teacher": s.teacher, "bring": s.bringList] },
+            "tasks": tasks.filter { !$0.trashed }.map { t -> [String: Any] in
+                ["title": t.title, "kind": t.kindRaw, "status": t.statusRaw, "subject": t.subject?.name ?? "",
+                 "due": d(t.due), "estMinutes": t.estMinutes, "how": t.how, "place": t.place, "memo": t.memo,
+                 "repeat": t.repeatRule, "submittedAt": d(t.submittedAt), "score": n(t.score),
+                 "fullScore": t.fullScore, "subtasks": t.sortedSubtasks.map { x -> [String: Any] in ["title": x.title, "done": x.done] }]
+            },
+            "exams": exams.map { e -> [String: Any] in
+                ["name": e.name, "start": d(e.start), "entries": e.sortedEntries.map { x -> [String: Any] in
+                    ["subject": x.subject?.name ?? "", "date": d(x.date), "period": x.period, "scope": x.scope,
+                     "totalPages": x.totalPages, "donePages": x.donePages, "score": n(x.score),
+                     "fullScore": x.fullScore, "average": n(x.average), "memo": x.memo]
+                }]
+            },
+            "study": sessions.map { x -> [String: Any] in
+                ["title": x.title, "subject": x.subjectName, "start": d(x.start), "minutes": x.minutes]
+            }
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
     }
 }

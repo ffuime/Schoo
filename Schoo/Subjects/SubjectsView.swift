@@ -2,34 +2,45 @@ import SwiftUI
 import SwiftData
 
 struct SubjectsView: View {
+    @Environment(Router.self) private var router
     @Environment(\.modelContext) private var context
     @Query(sort: \Subject.order) private var subjects: [Subject]
     @Query private var periods: [Period]
     @State private var showNew = false
     @State private var showBell = false
+    @State private var path: [Subject] = []
     @AppStorage("periodCount") private var periodCount = 6
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    TimetableCard(subjects: subjects, periods: periods, count: periodCount)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("科目").font(.seed(19, .heavy)).padding(.bottom, 6)
-                        if subjects.isEmpty {
-                            EmptyNote(icon: "Book3", title: "科目がありません", message: "右上の＋から追加できます。")
-                        }
-                        ForEach(subjects) { s in
-                            NavigationLink(value: s) { SubjectRow(subject: s) }
-                                .buttonStyle(.plain)
-                            if s.id != subjects.last?.id { Divider().padding(.leading, 22) }
+        NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) {
+                        Color.clear.frame(height: 0).id("top")
+                        TimetableCard(subjects: subjects, periods: periods, count: periodCount)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("科目").font(.seed(19, .heavy)).padding(.bottom, 6)
+                            if subjects.isEmpty {
+                                EmptyNote(icon: "Book3", title: "科目がありません", message: "右上の＋から追加できます。")
+                            }
+                            ForEach(subjects) { s in
+                                NavigationLink(value: s) { SubjectRow(subject: s) }
+                                    .buttonStyle(.plain)
+                                if s.id != subjects.last?.id { Divider().padding(.leading, 22) }
+                            }
                         }
                     }
-                    .card()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
+                .onChange(of: router.reselect[.subjects]) {
+                    if path.isEmpty {
+                        withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
+                    } else {
+                        path.removeAll()
+                    }
+                }
             }
             .background(Color.page)
             .navigationTitle("科目")
@@ -90,11 +101,19 @@ struct SubjectRow: View {
 
 // MARK: - 時間割
 
+/// 時間割のコマ（どの曜日の何限か）
+struct SlotRef: Identifiable, Hashable {
+    let weekday: Int
+    let index: Int
+    var id: Int { weekday * 10 + index }
+}
+
 struct TimetableCard: View {
     let subjects: [Subject]
     let periods: [Period]
     let count: Int
     @Environment(\.modelContext) private var context
+    @State private var editing: SlotRef?
 
     private var days: [Int] {
         periods.contains { $0.weekday == 7 && $0.subject != nil } ? [2, 3, 4, 5, 6, 7] : [2, 3, 4, 5, 6]
@@ -131,23 +150,20 @@ struct TimetableCard: View {
                 }
             }
         }
-        .card(padding: 12)
+        .sheet(item: $editing) { ref in
+            SlotPicker(ref: ref, subjects: subjects,
+                       current: periods.first { $0.weekday == ref.weekday && $0.index == ref.index }?.subject) { s in
+                assign(ref.weekday, ref.index, s)
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sensoryFeedback(.selection, trigger: periods.map { $0.subject?.name ?? "" })
     }
 
     private func cell(_ wd: Int, _ i: Int, today: Bool) -> some View {
         let p = periods.first { $0.weekday == wd && $0.index == i }
         let s = p?.subject
-        return Menu {
-            ForEach(subjects) { x in
-                Button { assign(wd, i, x) } label: {
-                    if x == s { Label(x.name, image: "TickSquare") } else { Text(x.name) }
-                }
-            }
-            if s != nil {
-                Divider()
-                Button("空きにする", role: .destructive) { assign(wd, i, nil) }
-            }
-        } label: {
+        return Button { editing = SlotRef(weekday: wd, index: i) } label: {
             Text(s?.label ?? "")
                 .font(.seed(11, .bold))
                 .lineLimit(2)
@@ -165,14 +181,66 @@ struct TimetableCard: View {
                     }
                 }
         }
+        .buttonStyle(PressScale())
         .accessibilityLabel("\(D.weekdays[wd - 1])曜\(i)限、\(s?.name ?? "空き")")
     }
 
     private func assign(_ wd: Int, _ i: Int, _ s: Subject?) {
-        if let p = periods.first(where: { $0.weekday == wd && $0.index == i }) {
-            if let s { p.subject = s } else { context.delete(p) }
-        } else if let s {
-            context.insert(Period(weekday: wd, index: i, subject: s))
+        withAnimation(.snappy) {
+            if let p = periods.first(where: { $0.weekday == wd && $0.index == i }) {
+                if let s { p.subject = s } else { context.delete(p) }
+            } else if let s {
+                context.insert(Period(weekday: wd, index: i, subject: s))
+            }
+        }
+    }
+}
+
+/// コマに入れる科目を選ぶ
+struct SlotPicker: View {
+    let ref: SlotRef
+    let subjects: [Subject]
+    let current: Subject?
+    let onPick: (Subject?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(subjects) { s in
+                        Button {
+                            onPick(s)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 10) {
+                                SubjectDot(color: s.color, size: 10)
+                                Text(s.name).font(.seed(16, .bold))
+                                Spacer()
+                                if s == current {
+                                    Icon("TickSquare", filled: true, size: 22).foregroundStyle(Color.brand)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(s == current ? .isSelected : [])
+                    }
+                }
+                if current != nil {
+                    Section {
+                        Button("空きにする", role: .destructive) {
+                            onPick(nil)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("\(D.weekdays[ref.weekday - 1])曜 \(ref.index)限")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+            }
         }
     }
 }
@@ -249,7 +317,9 @@ struct SubjectEditView: View {
     @State private var color = Color.brand
     @State private var room = ""
     @State private var teacher = ""
+    @State private var bring = ""
     @State private var confirmDelete = false
+    @State private var emptyAlert = false
 
     static let palette = ["2F6BFF", "8B6CF2", "F5B400", "FF7A00", "22A447", "F0263A", "E0457B", "0EA5A5", "6B7280", "8D6E63"]
 
@@ -281,6 +351,14 @@ struct SubjectEditView: View {
                     TextField("教室（例：3-2 教室）", text: $room)
                     TextField("先生", text: $teacher)
                 }
+                Section {
+                    TextField("1行に1つ（例：体操服）", text: $bring, axis: .vertical)
+                        .lineLimit(2...6)
+                } header: {
+                    Text("いつもの持ち物")
+                } footer: {
+                    Text("この科目がある日の持ち物に、候補として出ます。")
+                }
                 if subject != nil && onDelete != nil {
                     Section {
                         Button("この科目を削除", role: .destructive) { confirmDelete = true }
@@ -292,14 +370,18 @@ struct SubjectEditView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("保存") { save() }
                 }
             }
-            .confirmationDialog("この科目を削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .alert("科目名を入れてください", isPresented: $emptyAlert) {
+                Button("OK", role: .cancel) {}
+            }
+            .alert("この科目を削除しますか？", isPresented: $confirmDelete) {
                 Button("削除する", role: .destructive) {
                     dismiss()
                     onDelete?()
                 }
+                Button("やめる", role: .cancel) {}
             } message: {
                 Text("時間割からも外れます。課題とメモは「科目なし」で残ります。")
             }
@@ -310,11 +392,13 @@ struct SubjectEditView: View {
                 color = s.color
                 room = s.room
                 teacher = s.teacher
+                bring = s.bring
             }
         }
     }
 
     private func save() {
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { emptyAlert = true; return }
         let s: Subject
         if let subject {
             s = subject
@@ -327,6 +411,7 @@ struct SubjectEditView: View {
         s.colorHex = color.hexString
         s.room = room
         s.teacher = teacher
+        s.bring = bring
         dismiss()
     }
 }

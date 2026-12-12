@@ -90,6 +90,7 @@ struct TodayView: View {
     @Query private var periods: [Period]
     @Query(sort: \Exam.start) private var exams: [Exam]
     @Query(sort: \BringItem.createdAt) private var bring: [BringItem]
+    @Query(sort: \StudySession.start, order: .reverse) private var sessions: [StudySession]
 
     @AppStorage("today.open.over") private var openOver = true
     @AppStorage("today.open.near") private var openNear = true
@@ -99,21 +100,28 @@ struct TodayView: View {
     @State private var selected: TaskItem?
     @State private var draft: TaskDraft?
     @State private var memoSubject: Subject?
+    @State private var dialog: ChoiceDialog?
 
     var body: some View {
         NavigationStack {
-            TimelineView(.everyMinute) { ctx in
-                let m = TodayModel(now: ctx.date, periods: periods, tasks: tasks, exams: exams)
-                ScrollView {
-                    VStack(spacing: 14) {
-                        sections(m)
+            ScrollViewReader { proxy in
+                TimelineView(.everyMinute) { ctx in
+                    let m = TodayModel(now: ctx.date, periods: periods, tasks: tasks, exams: exams)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 26) {
+                            Color.clear.frame(height: 0).id("top")
+                            sections(m)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 4)
+                        .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 24)
+                    .navigationTitle(m.title)
+                    .navigationSubtitle(m.subtitle)
                 }
-                .navigationTitle(m.title)
-                .navigationSubtitle(m.subtitle)
+                .onChange(of: router.reselect[.today]) {
+                    withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
+                }
             }
             .background(Color.page)
             .toolbar {
@@ -128,6 +136,7 @@ struct TodayView: View {
         .sheet(item: $selected) { TaskDetailView(task: $0) }
         .sheet(item: $draft) { TaskEditView(draft: $0) }
         .sheet(item: $memoSubject) { MemoEditView(subject: $0) }
+        .choiceDialog($dialog)
     }
 
     @ViewBuilder
@@ -136,16 +145,18 @@ struct TodayView: View {
         case .morning:
             alerts(m)
             if let n = m.next { NextClassCard(slot: n) }
-            bringCard(title: "今日の持ち物", day: m.now)
+            bringCard(title: "今日の持ち物", day: m.now, m)
             classesCard(m)
+            studyCard(m)
         case .school:
             if let c = m.current { currentCard(c, m) }
             if let n = m.next { NextClassCard(slot: n) }
             classesCard(m)
             alerts(m)
-            bringCard(title: "今日の持ち物", day: m.now)
+            bringCard(title: "今日の持ち物", day: m.now, m)
         case .after:
             alerts(m)
+            studyCard(m)
             classesCard(m)
             nextDayBring(m)
         case .off:
@@ -153,7 +164,8 @@ struct TodayView: View {
             let d = m.nextSchoolDay(periods)
             Text("今日は授業がありません。\(D.w(d))曜日の準備をしておきましょう。")
                 .font(.seed(15))
-                .card()
+                .foregroundStyle(.secondary)
+            studyCard(m)
             nextDayBring(m)
         }
     }
@@ -161,33 +173,23 @@ struct TodayView: View {
     private func nextDayBring(_ m: TodayModel) -> some View {
         let d = m.nextSchoolDay(periods)
         let title = D.offset(d, from: m.now) == 1 ? "明日の持ち物" : "\(D.w(d))曜の持ち物"
-        return bringCard(title: title, day: d)
+        return bringCard(title: title, day: d, m)
     }
 
-    // MARK: 期限切れ・〆切が近い
+    // MARK: 期限切れ・〆切が近い（なければ出さない）
 
     @ViewBuilder
     private func alerts(_ m: TodayModel) -> some View {
         let over = m.overdue, near = m.near
-        if over.isEmpty && near.isEmpty {
-            HStack(spacing: 10) {
-                Icon("TickSquare", filled: true, size: 22).foregroundStyle(Color.ok)
-                Text("期限切れ・〆切が近い課題はありません").font(.seed(15, .bold))
+        if !over.isEmpty {
+            FoldSection(title: "期限切れ", icon: "Danger", count: over.count, tint: .danger, open: $openOver) {
+                ForEach(over) { alertRow($0, m) }
             }
-            .card()
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                if !over.isEmpty {
-                    FoldHeader(title: "期限切れ", icon: "Danger", count: over.count, tint: .danger, open: $openOver)
-                    if openOver { ForEach(over) { alertRow($0, m) } }
-                }
-                if !over.isEmpty && !near.isEmpty { Divider().padding(.vertical, 4) }
-                if !near.isEmpty {
-                    FoldHeader(title: "〆切が近い", icon: "Danger", count: near.count, tint: .warn, open: $openNear)
-                    if openNear { ForEach(near) { alertRow($0, m) } }
-                }
+        }
+        if !near.isEmpty {
+            FoldSection(title: "〆切が近い", icon: "Danger", count: near.count, tint: .warn, open: $openNear) {
+                ForEach(near) { alertRow($0, m) }
             }
-            .card(tint: over.isEmpty ? Color.warn : Color.danger)
         }
     }
 
@@ -201,7 +203,7 @@ struct TodayView: View {
                     .font(.seed(13, .bold))
                     .foregroundStyle((t.dueOffset(from: m.now) ?? 0) < 0 ? Color.danger : Color.warn)
             }
-            .frame(minHeight: 38)
+            .frame(minHeight: 40)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -220,26 +222,21 @@ struct TodayView: View {
                 Text("\(c.index)限 \(c.time)").font(.seed(13)).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 4).fill(c.subject.color).frame(width: 8, height: 28)
-                Text(c.subject.name).font(.seed(24, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
+                RoundedRectangle(cornerRadius: 4).fill(c.subject.color).frame(width: 8, height: 30)
+                Text(c.subject.name).font(.seed(26, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
             }
             HStack {
                 Text("のこり\(c.end - m.nowMin)分").font(.seed(14, .bold))
                 Spacer()
-                Menu {
-                    Button { draft = TaskDraft(kind: .task, subject: c.subject) } label: { Label("課題を追加", image: "Bookmark2") }
-                    Button { draft = TaskDraft(kind: .todo, subject: c.subject) } label: { Label("ToDoを追加", image: "TickSquare") }
-                    Button { memoSubject = c.subject } label: { Label("メモを追加", image: "PenNib") }
-                } label: {
+                Button { addToSubject(c.subject) } label: {
                     HStack(spacing: 6) {
                         Icon("Plus", size: 16)
                         Text("教科に追加").font(.seed(14, .bold))
                     }
                     .padding(.horizontal, 14)
                     .frame(minHeight: 36)
-                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.glass)
             }
             ProgressBar(value: pct, color: c.subject.color)
             ForEach(ts) { t in
@@ -249,49 +246,92 @@ struct TodayView: View {
                         Spacer()
                         Text("〆切 \(t.due.map(D.md) ?? "なし")").font(.seed(13)).foregroundStyle(.secondary)
                     }
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.subject.color.opacity(0.1)))
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                if t.id != ts.last?.id { Divider() }
             }
         }
-        .card()
+    }
+
+    private func addToSubject(_ s: Subject) {
+        dialog = ChoiceDialog(title: "\(s.name)に追加", choices: [
+            DialogChoice(title: "課題") { draft = TaskDraft(kind: .task, subject: s) },
+            DialogChoice(title: "ToDo") { draft = TaskDraft(kind: .todo, subject: s) },
+            DialogChoice(title: "メモ") { memoSubject = s }
+        ])
     }
 
     private func classesCard(_ m: TodayModel) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            FoldHeader(title: "今日の授業", open: $openClasses)
-            if openClasses {
-                ForEach(m.slots) { c in
-                    let past = m.nowMin >= c.end
-                    let now = m.nowMin >= c.start && !past
-                    HStack(spacing: 12) {
-                        Text("\(c.index)").font(.seed(15)).foregroundStyle(.secondary).frame(width: 18)
-                        RoundedRectangle(cornerRadius: 5).fill(c.subject.color).frame(width: 9, height: 24)
-                        Text(c.subject.name).font(.seed(17, .bold)).lineLimit(1)
-                        if now {
-                            Text("授業中")
-                                .font(.seed(11, .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Capsule().fill(Color.brand))
-                        }
-                        Spacer()
-                        Text(D.hm(c.start)).font(.seed(13)).foregroundStyle(.secondary)
+        FoldSection(title: "今日の授業", count: nil, open: $openClasses) {
+            ForEach(m.slots) { c in
+                let past = m.nowMin >= c.end
+                let now = m.nowMin >= c.start && !past
+                HStack(spacing: 12) {
+                    Text("\(c.index)").font(.seed(15)).foregroundStyle(.secondary).frame(width: 18)
+                    RoundedRectangle(cornerRadius: 5).fill(c.subject.color).frame(width: 9, height: 24)
+                    Text(c.subject.name).font(.seed(17, .bold)).lineLimit(1)
+                    if now {
+                        Text("授業中")
+                            .font(.seed(11, .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(Color.brand))
                     }
-                    .frame(minHeight: 38)
-                    .opacity(past ? 0.35 : 1)
+                    Spacer()
+                    Text(D.hm(c.start)).font(.seed(13)).foregroundStyle(.secondary)
                 }
+                .frame(minHeight: 38)
+                .opacity(past ? 0.35 : 1)
             }
         }
-        .card()
+    }
+
+    // MARK: 勉強時間
+
+    @ViewBuilder
+    private func studyCard(_ m: TodayModel) -> some View {
+        let today = sessions.filter { D.sameDay($0.start, m.now) }
+        let mins = today.map(\.minutes).reduce(0, +)
+        let week = sessions.filter { D.offset($0.start, from: m.now) > -7 }.map(\.minutes).reduce(0, +)
+        if mins > 0 || week > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("今日の勉強").font(.seed(13, .bold)).foregroundStyle(.secondary)
+                    Text(Self.duration(mins)).font(.seed(24, .heavy))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("この7日").font(.seed(13, .bold)).foregroundStyle(.secondary)
+                    Text(Self.duration(week)).font(.seed(24, .heavy))
+                }
+                Spacer()
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    static func duration(_ m: Int) -> String {
+        m >= 60 ? "\(m / 60)時間\(m % 60 == 0 ? "" : "\(m % 60)分")" : "\(m)分"
     }
 
     // MARK: 持ち物
 
-    private func bringCard(title: String, day: Date) -> some View {
-        BringCard(title: title, day: day, items: bring.filter { D.sameDay($0.day, day) }, open: $openItems)
+    private func bringCard(title: String, day: Date, _ m: TodayModel) -> some View {
+        let subjectsOfDay = TodayModel.slots(for: D.weekday(day), periods: periods).map(\.subject)
+        var seen = Set<String>()
+        let suggestions = subjectsOfDay.flatMap { s in s.bringList.map { (s, $0) } }
+            .filter { seen.insert($0.1).inserted }
+        return BringCard(title: title, day: day, items: bring.filter { D.sameDay($0.day, day) },
+                         suggestions: suggestions.map { BringSuggestion(title: $0.1, note: $0.0.label) },
+                         open: $openItems)
     }
+}
+
+struct BringSuggestion: Identifiable {
+    var id: String { title }
+    let title: String
+    let note: String
 }
 
 struct NextClassCard: View {
@@ -310,7 +350,6 @@ struct NextClassCard: View {
                 Text(slot.subject.room).font(.seed(14)).foregroundStyle(.secondary)
             }
         }
-        .card()
     }
 }
 
@@ -318,54 +357,83 @@ struct BringCard: View {
     let title: String
     let day: Date
     let items: [BringItem]
+    var suggestions: [BringSuggestion] = []
     @Binding var open: Bool
     @Environment(\.modelContext) private var context
     @State private var newTitle = ""
+    @State private var addCount = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            FoldHeader(title: title, count: items.filter { !$0.checked }.count, open: $open)
-            if open {
-                ForEach(items) { item in
-                    Button {
-                        withAnimation(.snappy) { item.checked.toggle() }
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            CheckBox(on: item.checked)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.seed(16))
-                                if !item.note.isEmpty {
-                                    Text(item.note).font(.seed(12)).foregroundStyle(.secondary)
-                                }
+        let have = Set(items.map(\.title))
+        let rest = suggestions.filter { !have.contains($0.title) }
+        FoldSection(title: title, count: items.filter { !$0.checked }.count, open: $open) {
+            ForEach(items) { item in
+                Button {
+                    withAnimation(.snappy) { item.checked.toggle() }
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        CheckBox(on: item.checked)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.seed(16))
+                                .strikethrough(item.checked)
+                                .foregroundStyle(item.checked ? .secondary : .primary)
+                            if !item.note.isEmpty {
+                                Text(item.note).font(.seed(12)).foregroundStyle(.secondary)
                             }
-                            Spacer()
                         }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
+                        Spacer()
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(item.checked ? .isSelected : [])
-                    .sensoryFeedback(.selection, trigger: item.checked)
-                    .contextMenu {
-                        Button(role: .destructive) { context.delete(item) } label: { Label("削除", image: "Trash") }
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(item.checked ? .isSelected : [])
+                .sensoryFeedback(.selection, trigger: item.checked)
+                .contextMenu {
+                    Button(role: .destructive) {
+                        withAnimation(.snappy) { context.delete(item) }
+                    } label: { Label("削除", image: "Trash") }
+                }
+            }
+            HStack(spacing: 10) {
+                Icon("Plus", size: 20).foregroundStyle(.secondary).frame(width: 26)
+                TextField("持ち物を追加", text: $newTitle)
+                    .font(.seed(15))
+                    .submitLabel(.done)
+                    .onSubmit(add)
+            }
+            .padding(.vertical, 6)
+            if !rest.isEmpty {
+                Text("時間割から").font(.seed(12, .bold)).foregroundStyle(.secondary).padding(.top, 4)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(rest) { sg in
+                            Button {
+                                addCount += 1
+                                withAnimation(.snappy) { context.insert(BringItem(title: sg.title, note: sg.note, day: day)) }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Icon("Plus", size: 14)
+                                    Text(sg.title).font(.seed(13, .bold))
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
+                                .background(Capsule().fill(Color.well))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(sg.title)を追加（\(sg.note)）")
+                        }
                     }
                 }
-                HStack(spacing: 10) {
-                    Icon("Plus", size: 20).foregroundStyle(.secondary).frame(width: 26)
-                    TextField("持ち物を追加", text: $newTitle)
-                        .font(.seed(15))
-                        .submitLabel(.done)
-                        .onSubmit(add)
-                }
-                .padding(.vertical, 6)
             }
         }
-        .card()
+        .sensoryFeedback(.impact(weight: .light), trigger: addCount)
     }
 
     private func add() {
         let t = newTitle.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return }
+        addCount += 1
         withAnimation(.snappy) { context.insert(BringItem(title: t, day: day)) }
         newTitle = ""
     }
@@ -379,6 +447,8 @@ struct MemoEditView: View {
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toast
     @State private var text = ""
+    @State private var emptyAlert = false
+    @State private var confirmDelete = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -397,6 +467,11 @@ struct MemoEditView: View {
                         .lineLimit(5...12)
                         .focused($focused)
                 }
+                if memo != nil {
+                    Section {
+                        Button("このメモを削除", role: .destructive) { confirmDelete = true }
+                    }
+                }
             }
             .navigationTitle(memo == nil ? "メモを追加" : "メモを編集")
             .navigationBarTitleDisplayMode(.inline)
@@ -404,8 +479,17 @@ struct MemoEditView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { save() }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+            .alert("メモが空です", isPresented: $emptyAlert) {
+                Button("OK", role: .cancel) { focused = true }
+            }
+            .alert("このメモを削除しますか？", isPresented: $confirmDelete) {
+                Button("削除する", role: .destructive) {
+                    if let memo { context.delete(memo) }
+                    dismiss()
+                }
+                Button("やめる", role: .cancel) {}
             }
         }
         .presentationDetents([.medium, .large])
@@ -417,6 +501,7 @@ struct MemoEditView: View {
 
     private func save() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { emptyAlert = true; return }
         if let memo {
             memo.text = t
         } else {

@@ -1,23 +1,14 @@
 import SwiftUI
 
-/// 白いカード
+/// 区切り（箱にしない。余白だけで区切る）
 struct CardModifier: ViewModifier {
     var tint: Color? = nil
     var padding: CGFloat = 16
 
     func body(content: Content) -> some View {
         content
-            .padding(padding)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(Color.card)
-                    .overlay {
-                        if let tint {
-                            RoundedRectangle(cornerRadius: 24, style: .continuous).fill(tint.opacity(0.07))
-                        }
-                    }
-            }
     }
 }
 
@@ -27,7 +18,17 @@ extension View {
     }
 }
 
-/// 畳める見出し。開いているときは ›、畳んでいるときは ⌄
+/// セクションどうしの区切り線
+struct SectionRule: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.07))
+            .frame(height: 1)
+            .padding(.vertical, 4)
+    }
+}
+
+/// 畳める見出し。開いているときは ›、畳んでいるときは ⌄（回転でアニメーション）
 struct FoldHeader: View {
     let title: String
     var icon: String? = nil
@@ -38,7 +39,7 @@ struct FoldHeader: View {
 
     var body: some View {
         Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { open.toggle() }
         } label: {
             HStack(spacing: 8) {
                 if let icon {
@@ -50,9 +51,11 @@ struct FoldHeader: View {
                     Text("\(count)件")
                         .font(.seed(13, .bold))
                         .foregroundStyle(.secondary)
+                        .contentTransition(.numericText())
                 }
                 Spacer(minLength: 8)
-                Icon(open ? "ChevronRight" : "ChevronDown", size: 18)
+                Icon("ChevronDown", size: 18)
+                    .rotationEffect(.degrees(open ? -90 : 0))
                     .foregroundStyle(.tertiary)
             }
             .foregroundStyle(tint)
@@ -62,6 +65,38 @@ struct FoldHeader: View {
         .buttonStyle(.plain)
         .accessibilityValue(open ? "開いています" : "閉じています")
         .sensoryFeedback(.selection, trigger: open)
+    }
+}
+
+/// 見出しと中身。開け閉めは高さと透明度でアニメーションする。
+/// 状態は手元に持ち、保存先（AppStorage など）へは後から書く。
+struct FoldSection<Content: View>: View {
+    let title: String
+    var icon: String? = nil
+    var count: Int? = nil
+    var tint: Color = .primary
+    var size: CGFloat = 19
+    @Binding var open: Bool
+    @ViewBuilder var content: () -> Content
+    @State private var shown: Bool?
+
+    var body: some View {
+        let isOpen = shown ?? open
+        VStack(alignment: .leading, spacing: 4) {
+            FoldHeader(title: title, icon: icon, count: count, tint: tint, size: size, open: Binding(
+                get: { isOpen },
+                set: { v in
+                    shown = v
+                    DispatchQueue.main.async { open = v }
+                }))
+            if isOpen {
+                VStack(alignment: .leading, spacing: 4) { content() }
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: -8)),
+                        removal: .opacity.combined(with: .offset(y: -4))))
+            }
+        }
+        .clipped()
     }
 }
 
@@ -112,8 +147,7 @@ struct Chip: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 36)
             .foregroundStyle(selected ? Color(.systemBackground) : Color.primary)
-            .background(Capsule().fill(selected ? Color.primary : Color.card))
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(selected ? 0 : 0.1), lineWidth: 1))
+            .background(Capsule().fill(selected ? Color.primary : Color.well))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -155,5 +189,40 @@ struct ProgressBar: View {
         .frame(height: height)
         .accessibilityElement()
         .accessibilityValue("\(Int(max(0, min(1, value)) * 100))パーセント")
+    }
+}
+
+/// 選択肢をダイアログ（アラート）で出すための項目
+struct DialogChoice: Identifiable {
+    let id = UUID()
+    let title: String
+    var role: ButtonRole? = nil
+    let action: () -> Void
+}
+
+/// 選択肢のダイアログ
+struct ChoiceDialog: Identifiable {
+    let id = UUID()
+    let title: String
+    var message: String = ""
+    let choices: [DialogChoice]
+}
+
+extension View {
+    /// ポップオーバーではなく、中央のダイアログで選ばせる
+    func choiceDialog(_ dialog: Binding<ChoiceDialog?>) -> some View {
+        alert(dialog.wrappedValue?.title ?? "", isPresented: Binding(
+            get: { dialog.wrappedValue != nil },
+            set: { if !$0 { dialog.wrappedValue = nil } }), presenting: dialog.wrappedValue) { d in
+            ForEach(d.choices) { c in
+                Button(c.title, role: c.role) {
+                    // ダイアログが閉じきってから次の画面を出す
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { c.action() }
+                }
+            }
+            Button("やめる", role: .cancel) {}
+        } message: { d in
+            if !d.message.isEmpty { Text(d.message) }
+        }
     }
 }

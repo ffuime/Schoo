@@ -59,7 +59,42 @@ extension Color {
     static let warn = Color(hex: "B26A00")
     static let ok = Color(hex: "1F8A45")
     static let card = Color(.secondarySystemGroupedBackground)
-    static let page = Color(.systemGroupedBackground)
+    static let page = Color(.systemBackground)
+    /// タイマー・取り込みボタンの地の色
+    static let well = Color(.secondarySystemBackground)
+
+    /// ライト・ダークで色を変える
+    static func dynamic(_ light: String, _ dark: String) -> Color {
+        Color(UIColor { t in
+            UIColor(Color(hex: t.userInterfaceStyle == .dark ? dark : light))
+        })
+    }
+
+    /// タイマーの残り時間のパステル
+    static let pastelA = Color.dynamic("D9CCFF", "3A3260")
+    static let pastelB = Color.dynamic("CFE6FF", "283C58")
+    static let pastelC = Color.dynamic("FFD9EC", "4A2A40")
+    static let pastelDanger = Color.dynamic("FFD6D6", "4E2626")
+}
+
+/// 外観（設定で切り替え）
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: return "端末に合わせる"
+        case .light: return "ライト"
+        case .dark: return "ダーク"
+        }
+    }
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
 }
 
 /// Reicon のアイコン（アセットカタログの SVG）

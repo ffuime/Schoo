@@ -12,6 +12,8 @@ final class Subject {
     var order: Int = 0
     var room: String = ""
     var teacher: String = ""
+    /// いつもの持ち物（改行区切り）。時間割にある日の持ち物の候補になる
+    var bring: String = ""
     @Relationship(deleteRule: .nullify, inverse: \TaskItem.subject) var tasks: [TaskItem]? = []
     @Relationship(deleteRule: .nullify, inverse: \Memo.subject) var memos: [Memo]? = []
     @Relationship(deleteRule: .nullify, inverse: \ExamEntry.subject) var examEntries: [ExamEntry]? = []
@@ -32,6 +34,9 @@ extension Subject {
     var label: String { short.isEmpty ? name : short }
     var openTasks: [TaskItem] {
         (tasks ?? []).filter { $0.isOpen && !$0.trashed }.sorted(by: TaskItem.byDue)
+    }
+    var bringList: [String] {
+        bring.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 }
 
@@ -103,6 +108,27 @@ final class TaskItem {
     }
 }
 
+/// 繰り返し
+enum RepeatRule: String, CaseIterable, Identifiable {
+    case none = "", daily = "毎日", weekdays = "平日", weekly = "毎週", biweekly = "隔週"
+    var id: String { rawValue }
+    var label: String { self == .none ? "しない" : rawValue }
+
+    /// 次の期限
+    func next(after d: Date) -> Date? {
+        switch self {
+        case .none: return nil
+        case .daily: return D.cal.date(byAdding: .day, value: 1, to: d)
+        case .weekly: return D.cal.date(byAdding: .day, value: 7, to: d)
+        case .biweekly: return D.cal.date(byAdding: .day, value: 14, to: d)
+        case .weekdays:
+            var x = D.cal.date(byAdding: .day, value: 1, to: d) ?? d
+            while D.weekday(x) == 1 || D.weekday(x) == 7 { x = D.cal.date(byAdding: .day, value: 1, to: x) ?? x }
+            return x
+        }
+    }
+}
+
 extension TaskItem {
     static let hows = ["紙で提出", "Classroom", "ノート", "口頭・その他"]
 
@@ -123,6 +149,11 @@ extension TaskItem {
     }
 
     var isOpen: Bool { status == .todo || status == .doing }
+
+    var rule: RepeatRule {
+        get { RepeatRule(rawValue: repeatRule) ?? (repeatRule.isEmpty ? .none : .weekly) }
+        set { repeatRule = newValue.rawValue }
+    }
 
     var sortedSubtasks: [SubTask] { (subtasks ?? []).sorted { $0.order < $1.order } }
 
@@ -304,9 +335,26 @@ final class BringItem {
     }
 }
 
+// MARK: - 勉強時間の記録
+
+@Model
+final class StudySession {
+    var title: String = ""
+    var subjectName: String = ""
+    var start: Date = Date()
+    var minutes: Int = 0
+
+    init(title: String, subjectName: String, start: Date, minutes: Int) {
+        self.title = title
+        self.subjectName = subjectName
+        self.start = start
+        self.minutes = minutes
+    }
+}
+
 enum Store {
     static let models: [any PersistentModel.Type] = [
         Subject.self, Period.self, TaskItem.self, SubTask.self, Memo.self,
-        Exam.self, ExamEntry.self, Candidate.self, BringItem.self
+        Exam.self, ExamEntry.self, Candidate.self, BringItem.self, StudySession.self
     ]
 }

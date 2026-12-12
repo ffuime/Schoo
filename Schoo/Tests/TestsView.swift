@@ -3,65 +3,61 @@ import SwiftData
 import Charts
 
 struct TestsView: View {
+    @Environment(Router.self) private var router
     @Query(sort: \Exam.start) private var exams: [Exam]
     @Query(sort: \Subject.order) private var subjects: [Subject]
+    @Query(sort: \StudySession.start, order: .reverse) private var sessions: [StudySession]
     @State private var editing: ExamEntry?
     @State private var showAdd = false
+    @State private var path: [Exam] = []
 
     var body: some View {
         let now = Date()
-        let upcoming = exams.first { !$0.isOver(now) }
+        let upcoming = exams.filter { !$0.isOver(now) }
+        let next = upcoming.first
         let past = exams.filter { $0.isOver(now) }
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    if let u = upcoming {
-                        UpcomingExamCard(exam: u) { editing = $0 }
-                        StudyPlanCard(exam: u)
-                    } else {
-                        VStack(spacing: 12) {
-                            EmptyNote(icon: "PenNib", title: "予定しているテストはありません",
-                                      message: "テストを追加すると、範囲と毎日の勉強量がここに出ます。")
-                            Button("テストを追加") { showAdd = true }
-                                .buttonStyle(.glassProminent)
-                                .font(.seed(15, .bold))
-                        }
-                        .card()
-                    }
-                    ResultsChartCard(exams: past, subjects: subjects)
-                    if !past.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("これまでのテスト").font(.seed(19, .heavy)).padding(.bottom, 4)
-                            ForEach(past.reversed()) { e in
-                                NavigationLink(value: e) {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(e.name).font(.seed(16, .bold))
-                                            Text(D.mdw(e.start)).font(.seed(12)).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        if let r = e.scoreRate {
-                                            Text("\(Int(r.rounded()))%").font(.seed(18, .heavy))
-                                        }
-                                        Icon("ChevronRight", size: 16).foregroundStyle(.tertiary)
-                                    }
-                                    .frame(minHeight: 48)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                if e.id != past.first?.id { Divider() }
+        NavigationStack(path: $path) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 30) {
+                        Color.clear.frame(height: 0).id("top")
+                        if let u = next {
+                            UpcomingExamCard(exam: u) { editing = $0 }
+                            StudyPlanCard(exam: u)
+                        } else {
+                            VStack(spacing: 12) {
+                                EmptyNote(icon: "PenNib", title: "予定しているテストはありません",
+                                          message: "テストを追加すると、範囲と毎日の勉強量がここに出ます。")
+                                Button("テストを追加") { showAdd = true }
+                                    .buttonStyle(.glassProminent)
+                                    .font(.seed(15, .bold))
                             }
+                            .frame(maxWidth: .infinity)
                         }
-                        .card()
+                        if upcoming.count > 1 {
+                            examList("このあとのテスト", Array(upcoming.dropFirst()))
+                        }
+                        StudyTimeCard(sessions: sessions)
+                        ResultsChartCard(exams: past, subjects: subjects)
+                        if !past.isEmpty {
+                            examList("これまでのテスト", past.reversed())
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                }
+                .onChange(of: router.reselect[.tests]) {
+                    if path.isEmpty {
+                        withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
+                    } else {
+                        path.removeAll()
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
             }
             .background(Color.page)
             .navigationTitle("テスト")
-            .navigationSubtitle(upcoming.map { "\($0.name)まであと\(max(0, D.offset($0.start, from: now)))日" } ?? "")
+            .navigationSubtitle(next.map { "\($0.name)まであと\(max(0, D.offset($0.start, from: now)))日" } ?? "")
             .navigationDestination(for: Exam.self) { ExamDetailView(exam: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -71,7 +67,89 @@ struct TestsView: View {
             }
         }
         .sheet(item: $editing) { EntryEditView(entry: $0) }
-        .sheet(isPresented: $showAdd) { ExamAddView() }
+        .sheet(isPresented: $showAdd) {
+            ExamAddView { e in
+                // 追加したテストのページを開く
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { path = [e] }
+            }
+        }
+    }
+
+    private func examList(_ title: String, _ list: [Exam]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.seed(19, .heavy)).padding(.bottom, 4)
+            ForEach(list) { e in
+                NavigationLink(value: e) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(e.name).font(.seed(16, .bold))
+                            Text(D.mdw(e.start)).font(.seed(12)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let r = e.scoreRate {
+                            Text("\(Int(r.rounded()))%").font(.seed(18, .heavy))
+                        } else if !e.isOver() {
+                            Text("あと\(D.offset(e.start))日").font(.seed(14, .bold)).foregroundStyle(.secondary)
+                        }
+                        Icon("ChevronRight", size: 16).foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if e.id != list.last?.id { Divider() }
+            }
+        }
+    }
+}
+
+// MARK: - 勉強時間（タイマーの記録）
+
+struct StudyTimeCard: View {
+    let sessions: [StudySession]
+
+    struct Bar: Identifiable {
+        let id: Int
+        let label: String
+        let minutes: Int
+        let today: Bool
+    }
+
+    var body: some View {
+        let bars = (0..<7).reversed().map { back -> Bar in
+            let d = D.add(-back)
+            let m = sessions.filter { D.sameDay($0.start, d) }.map(\.minutes).reduce(0, +)
+            return Bar(id: back, label: back == 0 ? "今日" : D.w(d), minutes: m, today: back == 0)
+        }
+        let total = bars.map(\.minutes).reduce(0, +)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Icon("Stopwatch", filled: true, size: 20).foregroundStyle(Color.brand)
+                Text("勉強時間").font(.seed(19, .heavy))
+                Spacer()
+                Text("7日で \(TodayView.duration(total))").font(.seed(13, .bold)).foregroundStyle(.secondary)
+            }
+            if total == 0 {
+                Text("タイマーを使うと、勉強した時間がここに記録されます。")
+                    .font(.seed(14)).foregroundStyle(.secondary)
+            } else {
+                Chart(bars) { b in
+                    BarMark(x: .value("日", b.label), y: .value("分", b.minutes))
+                        .foregroundStyle(b.today ? Color.brand : Color.brand.opacity(0.35))
+                        .cornerRadius(6)
+                }
+                .chartYAxis {
+                    AxisMarks { v in
+                        AxisGridLine()
+                        AxisValueLabel { Text("\(v.as(Int.self) ?? 0)分").font(.seed(10)) }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks { _ in AxisValueLabel().font(.seed(10)) }
+                }
+                .frame(height: 150)
+            }
+        }
     }
 }
 
@@ -86,13 +164,18 @@ struct UpcomingExamCard: View {
         let entries = exam.sortedEntries
         let dates = Array(Set(entries.map { D.day($0.date ?? exam.start) })).sorted()
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(exam.name).font(.seed(22, .heavy))
-                Spacer()
-                Text(days <= 0 ? "実施中" : "あと\(days)日")
-                    .font(.seed(15, .heavy))
-                    .foregroundStyle(days <= 3 ? Color.danger : Color.brand)
+            NavigationLink(value: exam) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(exam.name).font(.seed(24, .heavy))
+                    Icon("ChevronRight", size: 16).foregroundStyle(.tertiary)
+                    Spacer()
+                    Text(days <= 0 ? "実施中" : "あと\(days)日")
+                        .font(.seed(15, .heavy))
+                        .foregroundStyle(days <= 3 ? Color.danger : Color.brand)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             Text("\(D.mdw(exam.start))〜\(D.mdw(exam.end))").font(.seed(13)).foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 ProgressBar(value: exam.studyProgress, color: .brand, height: 8)
@@ -105,8 +188,11 @@ struct UpcomingExamCard: View {
                         .buttonStyle(.plain)
                 }
             }
+            if entries.isEmpty {
+                Text("科目がまだありません。テストのページから追加できます。")
+                    .font(.seed(14)).foregroundStyle(.secondary)
+            }
         }
-        .card()
     }
 }
 
@@ -181,7 +267,6 @@ struct StudyPlanCard: View {
                 }
             }
         }
-        .card()
         .sensoryFeedback(.success, trigger: doneCount)
     }
 }
@@ -272,11 +357,10 @@ struct ResultsChartCard: View {
                 }
             }
         }
-        .card()
     }
 }
 
-// MARK: - 過去のテスト
+// MARK: - テストのページ
 
 struct ExamDetailView: View {
     @Bindable var exam: Exam
@@ -285,6 +369,7 @@ struct ExamDetailView: View {
     @Query(sort: \Subject.order) private var subjects: [Subject]
     @State private var editing: ExamEntry?
     @State private var confirmDelete = false
+    @State private var dialog: ChoiceDialog?
 
     var body: some View {
         List {
@@ -300,13 +385,20 @@ struct ExamDetailView: View {
                     Button { editing = e } label: {
                         HStack {
                             SubjectDot(color: e.subject?.color ?? .gray)
-                            Text(e.subject?.name ?? "科目なし").font(.seed(15, .bold))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(e.subject?.name ?? "科目なし").font(.seed(15, .bold))
+                                Text([e.date.map(D.mdw) ?? "", e.period > 0 ? "\(e.period)限" : "", e.scope]
+                                    .filter { !$0.isEmpty }.joined(separator: " ・ "))
+                                    .font(.seed(12)).foregroundStyle(.secondary).lineLimit(1)
+                            }
                             Spacer()
                             if let s = e.score {
                                 Text("\(Int(s))").font(.seed(18, .heavy))
                                 Text("/\(Int(e.fullScore))").font(.seed(12)).foregroundStyle(.secondary)
-                            } else {
+                            } else if exam.isOver() {
                                 Text("点数を入力").font(.seed(13, .bold)).foregroundStyle(Color.brand)
+                            } else if e.totalPages > 0 {
+                                Text("\(Int(e.progress * 100))%").font(.seed(13, .bold)).foregroundStyle(.secondary)
                             }
                         }
                         .contentShape(Rectangle())
@@ -317,31 +409,38 @@ struct ExamDetailView: View {
                     let s = exam.sortedEntries
                     for i in idx { context.delete(s[i]) }
                 }
-                Menu {
-                    ForEach(subjects.filter { s in !(exam.entries ?? []).contains { $0.subject == s } }) { s in
-                        Button(s.name) {
-                            let e = ExamEntry(subject: s, date: exam.start)
-                            context.insert(e)
-                            e.exam = exam
-                        }
+                let rest = subjects.filter { s in !(exam.entries ?? []).contains { $0.subject == s } }
+                if !rest.isEmpty {
+                    Button {
+                        dialog = ChoiceDialog(title: "科目を追加", choices: rest.map { s in
+                            DialogChoice(title: s.name) {
+                                let e = ExamEntry(subject: s, date: exam.start)
+                                context.insert(e)
+                                e.exam = exam
+                                editing = e
+                            }
+                        })
+                    } label: {
+                        Label("科目を追加", image: "AddCircle")
                     }
-                } label: {
-                    Label("科目を追加", image: "AddCircle")
                 }
             }
             Section {
                 Button("このテストを削除", role: .destructive) { confirmDelete = true }
             }
         }
+        .listStyle(.plain)
         .navigationTitle(exam.name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { EntryEditView(entry: $0) }
-        .confirmationDialog("「\(exam.name)」を削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .choiceDialog($dialog)
+        .alert("「\(exam.name)」を削除しますか？", isPresented: $confirmDelete) {
             Button("削除する", role: .destructive) {
                 let target = exam
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { context.delete(target) }
             }
+            Button("やめる", role: .cancel) {}
         } message: {
             Text("範囲と点数の記録も消え、元に戻せません。")
         }
@@ -413,6 +512,7 @@ struct EntryEditView: View {
 // MARK: - テストを追加
 
 struct ExamAddView: View {
+    var onCreated: (Exam) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toast
@@ -420,6 +520,7 @@ struct ExamAddView: View {
     @State private var name = "期末考査"
     @State private var start = D.add(7)
     @State private var picked: Set<PersistentIdentifier> = []
+    @State private var emptyAlert = false
 
     var body: some View {
         NavigationStack {
@@ -456,14 +557,18 @@ struct ExamAddView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") { save() }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("追加") { save() }
                 }
+            }
+            .alert("テストの名前を入れてください", isPresented: $emptyAlert) {
+                Button("OK", role: .cancel) {}
             }
             .onAppear { if picked.isEmpty { picked = Set(subjects.map(\.persistentModelID)) } }
         }
     }
 
     private func save() {
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { emptyAlert = true; return }
         let e = Exam(name: name.trimmingCharacters(in: .whitespaces), start: D.day(start))
         context.insert(e)
         for s in subjects where picked.contains(s.persistentModelID) {
@@ -472,6 +577,7 @@ struct ExamAddView: View {
             x.exam = e
         }
         toast.show("「\(e.name)」を追加しました")
+        onCreated(e)
         dismiss()
     }
 }
