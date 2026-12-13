@@ -16,6 +16,8 @@ struct TaskDraft: Identifiable {
     var imageData: Data?
     var ocrText = ""
     var rule: RepeatRule = .none
+    /// AI が考えた手順（追加するとき「やること」になる）
+    var steps: [String] = []
     var candidate: Candidate?
 
     init(kind: TaskKind = .task, title: String = "", subject: Subject? = nil, due: Date? = D.endOfDay(D.add(1))) {
@@ -31,6 +33,9 @@ struct TaskDraft: Identifiable {
         self.init(kind: .task, title: c.title, subject: subjects.first { $0.name == c.subjectName }, due: c.due)
         imageData = c.imageData
         ocrText = c.ocrText
+        if !c.how.isEmpty { how = c.how }
+        if c.est > 0 { est = c.est }
+        steps = c.stepList
         candidate = c
     }
 }
@@ -41,7 +46,7 @@ struct TaskEditView: View {
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toast
     @Query(sort: \Subject.order) private var subjects: [Subject]
-    @FocusState private var titleFocused: Bool
+    @State private var titleFocused = false
     @State private var emptyAlert = false
 
     init(draft: TaskDraft) {
@@ -70,10 +75,8 @@ struct TaskEditView: View {
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    TextField(draft.kind == .task ? "題名（例：数学ワーク P134〜140）" : "やること（例：古文単語を覚える）",
-                              text: $draft.title, axis: .vertical)
-                        .font(.seed(17, .bold))
-                        .focused($titleFocused)
+                    InputField(draft.kind == .task ? "題名（例：数学ワーク P134〜140）" : "やること（例：古文単語を覚える）",
+                               text: $draft.title, multiline: true, lines: 1...4, weight: .bold, focused: $titleFocused)
                     SubjectPicker(selection: $draft.subject, subjects: subjects)
                 }
                 Section {
@@ -100,7 +103,7 @@ struct TaskEditView: View {
                             ForEach(TaskItem.hows, id: \.self) { Text($0).tag($0) }
                         }
                         .pickerStyle(.menu)
-                        TextField("提出先（例：朝のSHR前に職員室）", text: $draft.place)
+                        InputField("提出先（例：朝のSHR前に職員室）", text: $draft.place)
                     }
                     if draft.hasDue {
                         Picker("繰り返し", selection: $draft.rule) {
@@ -113,8 +116,20 @@ struct TaskEditView: View {
                         Text("提出済みにすると、次の回（\(draft.rule.label)）が自動で追加されます。")
                     }
                 }
+                if !draft.steps.isEmpty {
+                    Section {
+                        ForEach(Array(draft.steps.enumerated()), id: \.offset) { _, step in
+                            Label(step, image: "CheckSquare").font(.seed(15))
+                        }
+                        .onDelete { draft.steps.remove(atOffsets: $0) }
+                    } header: {
+                        Text("やること（AIの案）")
+                    } footer: {
+                        Text("左にスワイプで消せます。追加すると、課題の「やること」になります。")
+                    }
+                }
                 Section("メモ") {
-                    TextField("メモ", text: $draft.memo, axis: .vertical).lineLimit(2...6)
+                    InputField("メモ", text: $draft.memo, multiline: true, lines: 2...6)
                 }
                 if let data = draft.imageData, let img = UIImage(data: data) {
                     Section("元の画像") {
@@ -156,6 +171,11 @@ struct TaskEditView: View {
         t.imageData = draft.imageData
         t.rule = draft.hasDue ? draft.rule : .none
         context.insert(t)
+        for (i, step) in draft.steps.enumerated() {
+            let st = SubTask(title: step, order: i)
+            context.insert(st)
+            st.task = t
+        }
         if let c = draft.candidate { context.delete(c) }
         toast.show("「\(t.title)」を追加しました")
         dismiss()
@@ -170,12 +190,16 @@ struct SubjectPicker: View {
     var body: some View {
         Picker("科目", selection: $selection) {
             Text("なし").tag(Subject?.none)
-            ForEach(subjects) { s in
-                HStack(spacing: 8) {
-                    SubjectDot(color: s.color)
-                    Text(s.name)
+            ForEach(Subject.grouped(subjects), id: \.group) { g in
+                Section(g.group) {
+                    ForEach(g.subjects) { s in
+                        HStack(spacing: 8) {
+                            SubjectDot(color: s.color)
+                            Text(s.name)
+                        }
+                        .tag(Subject?.some(s))
+                    }
                 }
-                .tag(Subject?.some(s))
             }
         }
         .pickerStyle(.menu)
@@ -189,18 +213,15 @@ struct QuickAddView: View {
     @Environment(ToastCenter.self) private var toast
     @Query(sort: \Subject.order) private var subjects: [Subject]
     @State private var text = ""
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         let p = QuickParser.parse(text, subjects: subjects)
         NavigationStack {
             Form {
                 Section {
-                    TextField("明日 数学 p.32-35", text: $text)
-                        .font(.seed(17, .bold))
-                        .focused($focused)
-                        .submitLabel(.done)
-                        .onSubmit(save)
+                    InputField("明日 数学 p.32-35", text: $text, weight: .bold, returnKey: .done,
+                               focused: $focused, onSubmit: save)
                 } footer: {
                     Text("例：「金曜 英作文」「12/20 地学 レポート」「来週火曜 古典 単語テスト」")
                 }

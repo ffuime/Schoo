@@ -401,10 +401,7 @@ struct BringCard: View {
             }
             HStack(spacing: 10) {
                 Icon("Plus", size: 20).foregroundStyle(.secondary).frame(width: 26)
-                TextField("持ち物を追加", text: $newTitle)
-                    .font(.seed(15))
-                    .submitLabel(.done)
-                    .onSubmit(add)
+                InputField("持ち物を追加", text: $newTitle, size: 15, returnKey: .done, onSubmit: add)
             }
             .padding(.vertical, 6)
             if !rest.isEmpty {
@@ -453,7 +450,7 @@ struct MemoEditView: View {
     @State private var text = ""
     @State private var emptyAlert = false
     @State private var confirmDelete = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         NavigationStack {
@@ -467,9 +464,7 @@ struct MemoEditView: View {
                     }
                 }
                 Section {
-                    TextField("メモ", text: $text, axis: .vertical)
-                        .lineLimit(5...12)
-                        .focused($focused)
+                    InputField("メモ", text: $text, multiline: true, lines: 5...12, focused: $focused)
                 }
                 if memo != nil {
                     Section {

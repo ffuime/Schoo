@@ -9,31 +9,46 @@ struct SubjectsView: View {
     @State private var showNew = false
     @State private var showBell = false
     @State private var path: [Subject] = []
+    @State private var deleting: Subject?
     @AppStorage("periodCount") private var periodCount = 6
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 44) {
-                        Color.clear.frame(height: 0).id("top")
-                        TimetableCard(subjects: subjects, periods: periods, count: periodCount)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("科目").font(.seed(19, .heavy)).padding(.bottom, 6)
-                            if subjects.isEmpty {
-                                EmptyNote(icon: "Book3", title: "科目がありません", message: "右上の＋から追加できます。")
-                            }
-                            ForEach(subjects) { s in
+                List {
+                    TimetableCard(subjects: subjects, periods: periods, count: periodCount)
+                        .id("top")
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 28, trailing: 20))
+                    if subjects.isEmpty {
+                        EmptyNote(icon: "Book3", title: "科目がありません", message: "右上の＋から追加できます。")
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
+                    ForEach(Subject.grouped(subjects), id: \.group) { g in
+                        Section {
+                            ForEach(g.subjects) { s in
                                 NavigationLink(value: s) { SubjectRow(subject: s) }
-                                    .buttonStyle(.plain)
-                                if s.id != subjects.last?.id { Divider().padding(.leading, 22) }
+                                    .listRowBackground(Color.clear)
+                                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) { deleting = s } label: {
+                                            Label("削除", image: "Trash")
+                                        }
+                                    }
                             }
+                        } header: {
+                            Text(g.group)
+                                .font(.seed(15, .heavy))
+                                .foregroundStyle(Color.primary)
+                                .padding(.top, 12)
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                    .padding(.bottom, 24)
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .listSectionSpacing(20)
                 .onChange(of: router.reselect[.subjects]) {
                     if path.isEmpty {
                         withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
@@ -58,6 +73,16 @@ struct SubjectsView: View {
             }
         }
         .sheet(isPresented: $showNew) { SubjectEditView(subject: nil) }
+        .alert("「\(deleting?.name ?? "")」を削除しますか？", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("削除する", role: .destructive) {
+                if let s = deleting { withAnimation(.snappy) { context.delete(s) } }
+                deleting = nil
+            }
+            Button("やめる", role: .cancel) { deleting = nil }
+        } message: {
+            Text("時間割からも外れます。課題とメモは「科目なし」で残ります。")
+        }
         .sheet(isPresented: $showBell) {
             NavigationStack { BellEditor().closeButton() }
         }
@@ -93,7 +118,6 @@ struct SubjectRow: View {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(subject.color.opacity(0.15)))
             }
-            Icon("ChevronRight", size: 16).foregroundStyle(.tertiary)
         }
         .frame(minHeight: 54)
         .contentShape(Rectangle())
@@ -151,11 +175,15 @@ struct TimetableCard: View {
         let p = periods.first { $0.weekday == wd && $0.index == i }
         let s = p?.subject
         return Menu {
-            ForEach(subjects) { x in
-                Button {
-                    assign(wd, i, x)
-                } label: {
-                    if x == s { Label(x.name, image: "Check") } else { Text(x.name) }
+            ForEach(Subject.grouped(subjects), id: \.group) { g in
+                Section(g.group) {
+                    ForEach(g.subjects) { x in
+                        Button {
+                            assign(wd, i, x)
+                        } label: {
+                            if x == s { Label(x.name, image: "Check") } else { Text(x.name) }
+                        }
+                    }
                 }
             }
             if s != nil {
@@ -269,8 +297,36 @@ struct SubjectEditView: View {
     @State private var room = ""
     @State private var teacher = ""
     @State private var bring = ""
+    @State private var group = ""
+    @State private var newGroup = false
     @State private var confirmDelete = false
     @State private var emptyAlert = false
+
+    private static let newTag = "__new__"
+
+    /// よく使う教科と、すでに使っている教科
+    private var allGroups: [String] {
+        var out = Subject.standardGroups
+        for s in subjects where !s.group.isEmpty && !out.contains(s.group) { out.append(s.group) }
+        if !group.isEmpty && !newGroup && !out.contains(group) { out.append(group) }
+        return out
+    }
+
+    private var groupChoice: Binding<String> {
+        Binding(
+            get: { newGroup ? Self.newTag : group },
+            set: { v in
+                withAnimation(.snappy) {
+                    if v == Self.newTag {
+                        newGroup = true
+                        group = ""
+                    } else {
+                        newGroup = false
+                        group = v
+                    }
+                }
+            })
+    }
 
     static let palette = ["2F6BFF", "8B6CF2", "F5B400", "FF7A00", "22A447", "F0263A", "E0457B", "0EA5A5", "6B7280", "8D6E63"]
 
@@ -278,8 +334,22 @@ struct SubjectEditView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("科目名（例：数学II）", text: $name)
-                    TextField("略称（例：数II）", text: $short)
+                    InputField("科目名（例：数学II）", text: $name)
+                    InputField("略称（例：数II）", text: $short)
+                }
+                Section {
+                    Picker("教科", selection: groupChoice) {
+                        Text("未設定").tag("")
+                        ForEach(allGroups, id: \.self) { Text($0).tag($0) }
+                        Divider()
+                        Text("新しい教科を作る…").tag(Self.newTag)
+                    }
+                    .pickerStyle(.menu)
+                    if newGroup {
+                        InputField("教科名（例：国語）", text: $group)
+                    }
+                } footer: {
+                    Text("「国語」に「論理国語」「古典探究」のように、科目を教科ごとにまとめます。")
                 }
                 Section("色") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
@@ -299,12 +369,11 @@ struct SubjectEditView: View {
                     ColorPicker("ほかの色", selection: $color, supportsOpacity: false)
                 }
                 Section {
-                    TextField("教室（例：3-2 教室）", text: $room)
-                    TextField("先生", text: $teacher)
+                    InputField("教室（例：3-2 教室）", text: $room)
+                    InputField("先生", text: $teacher)
                 }
                 Section {
-                    TextField("1行に1つ（例：体操服）", text: $bring, axis: .vertical)
-                        .lineLimit(2...6)
+                    InputField("1行に1つ（例：体操服）", text: $bring, multiline: true, lines: 2...6)
                 } header: {
                     Text("いつもの持ち物")
                 } footer: {
@@ -344,6 +413,7 @@ struct SubjectEditView: View {
                 room = s.room
                 teacher = s.teacher
                 bring = s.bring
+                group = s.group
             }
         }
     }
@@ -363,6 +433,7 @@ struct SubjectEditView: View {
         s.room = room
         s.teacher = teacher
         s.bring = bring
+        s.group = group.trimmingCharacters(in: .whitespaces)
         dismiss()
     }
 }

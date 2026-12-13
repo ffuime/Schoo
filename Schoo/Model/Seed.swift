@@ -39,9 +39,13 @@ enum Seed {
             ("化学基礎", "化学", "0EA5A5", "化学室"),
             ("現代の国語", "現国", "6B7280", "3-2 教室")
         ]
+        let groups = ["数学II": "数学", "英語コミュニケーションII": "英語", "論理・表現": "英語",
+                      "世界史探究": "地理歴史", "体育": "保健体育", "地学基礎": "理科", "化学基礎": "理科",
+                      "古典探究": "国語", "現代の国語": "国語"]
         var s: [String: Subject] = [:]
         for (i, d) in defs.enumerated() {
             let sub = Subject(name: d.0, short: d.1, colorHex: d.2, order: i, room: d.3)
+            sub.group = groups[d.0] ?? ""
             context.insert(sub)
             s[d.1] = sub
         }

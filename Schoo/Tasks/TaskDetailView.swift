@@ -12,6 +12,7 @@ struct TaskDetailView: View {
     @State private var newSub = ""
     @State private var showImage = false
     @State private var subCount = 0
+    @State private var splitting = false
 
     var body: some View {
         NavigationStack {
@@ -31,8 +32,7 @@ struct TaskDetailView: View {
                             .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(Capsule().fill(Color.primary.opacity(0.06)))
                     }
-                    TextField("題名", text: $task.title, axis: .vertical)
-                        .font(.seed(20, .heavy))
+                    InputField("題名", text: $task.title, multiline: true, lines: 1...4, size: 20, weight: .heavy)
                     if task.due != nil {
                         Text(dueText)
                             .font(.seed(14, .bold))
@@ -84,7 +84,7 @@ struct TaskDetailView: View {
                             ForEach(TaskItem.hows, id: \.self) { Text($0).tag($0) }
                         }
                         .pickerStyle(.menu)
-                        TextField("提出先", text: $task.place)
+                        LabeledContent("提出先") { InputField("未設定", text: $task.place, alignment: .right) }
                     }
                     if task.due != nil {
                         Picker("繰り返し", selection: Binding(get: { task.rule }, set: { task.rule = $0 })) {
@@ -126,7 +126,22 @@ struct TaskDetailView: View {
                     }
                     HStack(spacing: 10) {
                         Icon("Plus", size: 20).foregroundStyle(.secondary).frame(width: 26)
-                        TextField("やることを追加", text: $newSub).submitLabel(.done).onSubmit(addSub)
+                        InputField("やることを追加", text: $newSub, returnKey: .done, onSubmit: addSub)
+                    }
+                    if AI.enabled {
+                        Button { Task { await breakDown() } } label: {
+                            HStack(spacing: 10) {
+                                if splitting {
+                                    ProgressView().frame(width: 26)
+                                } else {
+                                    Icon("MagicStar", size: 20).foregroundStyle(Color.brand).frame(width: 26)
+                                }
+                                Text(splitting ? "AIが考えています…" : "AIで小分けにする")
+                                    .font(.seed(15, .bold))
+                                    .foregroundStyle(Color.brand)
+                            }
+                        }
+                        .disabled(splitting)
                     }
                 } header: {
                     let p = task.subtaskProgress
@@ -134,7 +149,7 @@ struct TaskDetailView: View {
                 }
 
                 Section("メモ") {
-                    TextField("メモ", text: $task.memo, axis: .vertical).lineLimit(2...8)
+                    InputField("メモ", text: $task.memo, multiline: true, lines: 2...8)
                 }
 
                 if let data = task.imageData, let img = UIImage(data: data) {
@@ -208,6 +223,29 @@ struct TaskDetailView: View {
         Binding(
             get: { task[keyPath: kp].map(Self.fmt) ?? "" },
             set: { task[keyPath: kp] = Double($0) })
+    }
+
+    /// AI に、すぐ取りかかれる手順へ分けてもらい「やること」に足す
+    private func breakDown() async {
+        splitting = true
+        defer { splitting = false }
+        do {
+            let steps = try await AI.breakDown(title: task.title, subject: task.subject?.name ?? "",
+                                               memo: task.memo, due: task.due)
+            guard !steps.isEmpty else { toast.show("手順を作れませんでした"); return }
+            let base = (task.subtasks ?? []).count
+            withAnimation(.snappy) {
+                for (i, step) in steps.enumerated() {
+                    let st = SubTask(title: step, order: base + i)
+                    context.insert(st)
+                    st.task = task
+                }
+            }
+            subCount += 1
+            toast.show("やることを\(steps.count)個足しました")
+        } catch {
+            toast.show(error.localizedDescription)
+        }
     }
 
     private func addSub() {

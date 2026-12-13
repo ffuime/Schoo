@@ -175,7 +175,20 @@ struct TasksView: View {
         if inboxOpen {
             ForEach(inbox) { c in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(c.title).font(.seed(15, .bold))
+                    HStack(spacing: 6) {
+                        if c.byAI {
+                            Text("AI").font(.seed(11, .heavy)).foregroundStyle(Color.brand)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(Color.brand.opacity(0.12)))
+                        }
+                        Text(c.title).font(.seed(15, .bold))
+                    }
+                    if !c.stepList.isEmpty {
+                        Text(c.stepList.map { "・" + $0 }.joined(separator: "\n"))
+                            .font(.seed(12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(5)
+                    }
                     HStack(spacing: 4) {
                         Text(subjects.first { $0.name == c.subjectName }?.label ?? "科目なし")
                         Text("・")
@@ -220,10 +233,17 @@ struct TasksView: View {
     }
 
     private func accept(_ c: Candidate) {
-        let t = TaskItem(title: c.title, subject: subjects.first { $0.name == c.subjectName }, due: c.due)
+        let t = TaskItem(title: c.title, subject: subjects.first { $0.name == c.subjectName }, due: c.due,
+                         est: c.est > 0 ? c.est : 30)
         t.imageData = c.imageData
+        if !c.how.isEmpty { t.how = c.how }
         withAnimation(.snappy) {
             context.insert(t)
+            for (i, step) in c.stepList.enumerated() {
+                let st = SubTask(title: step, order: i)
+                context.insert(st)
+                st.task = t
+            }
             context.delete(c)
         }
         toast.show("課題に追加しました")

@@ -17,6 +17,27 @@ struct SettingsView: View {
     @Query(sort: \Exam.start) private var exams: [Exam]
     @Query private var sessions: [StudySession]
     @State private var confirmDelete = false
+    @AppStorage("ai.enabled") private var aiEnabled = true
+    @AppStorage("ai.engine") private var aiEngine = AIEngine.device.rawValue
+    @State private var keyInput = ""
+    @State private var hasKey = Keychain.apiKey != nil
+
+    private var aiFooter: String {
+        guard aiEnabled else { return "取り込んだ画像は、端末内の文字認識（Vision）だけで読み取ります。" }
+        if aiEngine == AIEngine.claude.rawValue {
+            return "取り込んだ画像と読み取った文字を Anthropic の Claude に送って、課題を取り出します。使ったぶんだけ API の料金がかかります。キーはこの iPhone のキーチェーンにだけ保存されます。"
+        }
+        return "取り込んだ画像から課題を取り出したり、課題を小さな手順に分けたりします。端末内の Apple Intelligence を使うので、文字は端末の外に送られません。"
+    }
+
+    private func saveKey() {
+        let k = keyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty else { return }
+        Keychain.save(k)
+        keyInput = ""
+        hasKey = true
+        toast.show("API キーを保存しました")
+    }
 
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
@@ -63,12 +84,38 @@ struct SettingsView: View {
                     Text("提出していない課題だけ通知します。")
                 }
                 Section {
-                    LabeledContent("読み取り", value: "端末内（Vision）")
-                    LabeledContent("AIで解析", value: "次のバージョンで対応")
+                    Toggle("AIを使う", isOn: $aiEnabled.animation())
+                    if aiEnabled {
+                        Picker("AI", selection: $aiEngine.animation()) {
+                            ForEach(AIEngine.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.segmented)
+                        if aiEngine == AIEngine.claude.rawValue {
+                            if hasKey {
+                                LabeledContent("API キー", value: "保存済み")
+                                Button("キーを削除", role: .destructive) {
+                                    Keychain.delete()
+                                    hasKey = false
+                                }
+                            } else {
+                                SecureField("API キー（sk-ant-…）", text: $keyInput)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .onSubmit(saveKey)
+                                Button("キーを保存", action: saveKey)
+                                    .disabled(keyInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+                        }
+                        if let why = AI.status(AIEngine(rawValue: aiEngine) ?? .device), !(aiEngine == AIEngine.claude.rawValue && !hasKey) {
+                            Text(why).font(.seed(13)).foregroundStyle(Color.warn)
+                        } else if aiEngine == AIEngine.device.rawValue || hasKey {
+                            Label("使えます", image: "TickSquare").font(.seed(13, .bold)).foregroundStyle(Color.ok)
+                        }
+                    }
                 } header: {
-                    Text("スクショの取り込み")
+                    Text("AI")
                 } footer: {
-                    Text("画像と読み取った文字は端末の外に送られません。")
+                    Text(aiFooter)
                 }
                 Section("データ") {
                     if subjects.isEmpty {

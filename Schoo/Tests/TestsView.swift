@@ -374,7 +374,7 @@ struct ExamDetailView: View {
     var body: some View {
         List {
             Section {
-                TextField("テストの名前", text: $exam.name).font(.seed(17, .bold))
+                InputField("テストの名前", text: $exam.name, weight: .bold)
                 DatePicker("初日", selection: $exam.start, displayedComponents: .date)
                 if let r = exam.scoreRate {
                     LabeledContent("平均得点率", value: "\(Int(r.rounded()))%")
@@ -465,7 +465,7 @@ struct EntryEditView: View {
                     Stepper("\(entry.period == 0 ? "時限 未設定" : "\(entry.period)限")", value: $entry.period, in: 0...7)
                 }
                 Section("範囲") {
-                    TextField("例：教科書 p.98〜135、ワーク 3章", text: $entry.scope, axis: .vertical).lineLimit(2...5)
+                    InputField("例：教科書 p.98〜135、ワーク 3章", text: $entry.scope, multiline: true, lines: 2...5)
                     Stepper("全部で \(entry.totalPages)ページ", value: $entry.totalPages, in: 0...500)
                     Stepper("終わった \(entry.donePages)ページ", value: $entry.donePages, in: 0...max(0, entry.totalPages))
                     if entry.totalPages > 0 {
@@ -490,7 +490,7 @@ struct EntryEditView: View {
                     }
                 }
                 Section("メモ") {
-                    TextField("間違えたところ・次に気をつけること", text: $entry.memo, axis: .vertical).lineLimit(2...6)
+                    InputField("間違えたところ・次に気をつけること", text: $entry.memo, multiline: true, lines: 2...6)
                 }
             }
             .navigationTitle(entry.subject?.name ?? "テスト")
@@ -525,7 +525,7 @@ struct ExamAddView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("テストの名前", text: $name)
+                    InputField("テストの名前", text: $name)
                     DatePicker("初日", selection: $start, displayedComponents: .date)
                 }
                 Section {

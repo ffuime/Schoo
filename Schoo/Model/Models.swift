@@ -14,6 +14,8 @@ final class Subject {
     var teacher: String = ""
     /// いつもの持ち物（改行区切り）。時間割にある日の持ち物の候補になる
     var bring: String = ""
+    /// 教科（例：国語 > 論理国語・古典探究）。空なら「その他」
+    var group: String = ""
     @Relationship(deleteRule: .nullify, inverse: \TaskItem.subject) var tasks: [TaskItem]? = []
     @Relationship(deleteRule: .nullify, inverse: \Memo.subject) var memos: [Memo]? = []
     @Relationship(deleteRule: .nullify, inverse: \ExamEntry.subject) var examEntries: [ExamEntry]? = []
@@ -30,6 +32,23 @@ final class Subject {
 }
 
 extension Subject {
+    /// よく使う教科
+    static let standardGroups = ["国語", "数学", "英語", "理科", "地理歴史", "公民", "保健体育", "芸術", "家庭", "情報", "総合・その他"]
+
+    var groupLabel: String { group.isEmpty ? "その他" : group }
+
+    /// 教科ごとにまとめる（教科の並びは、その教科の最初の科目の順）
+    static func grouped(_ subjects: [Subject]) -> [(group: String, subjects: [Subject])] {
+        var order: [String] = []
+        var map: [String: [Subject]] = [:]
+        for s in subjects {
+            let g = s.groupLabel
+            if map[g] == nil { order.append(g) }
+            map[g, default: []].append(s)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
     var color: Color { Color(hex: colorHex) }
     var label: String { short.isEmpty ? name : short }
     var openTasks: [TaskItem] {
@@ -308,6 +327,16 @@ final class Candidate {
     var ocrText: String = ""
     @Attribute(.externalStorage) var imageData: Data?
     var createdAt: Date = Date()
+    /// AI が読み取ったときだけ入る
+    var how: String = ""
+    var est: Int = 0
+    /// 手順（改行区切り）
+    var steps: String = ""
+    var byAI: Bool = false
+
+    var stepList: [String] {
+        steps.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
 
     init(title: String, subjectName: String, due: Date?, ocrText: String, imageData: Data?) {
         self.title = title
