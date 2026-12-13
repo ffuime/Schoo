@@ -73,6 +73,7 @@ struct TasksView: View {
                     }
                 }
                 .listStyle(.plain)
+                .tabBottomInset()
                 .scrollContentBackground(.hidden)
                 .background(Color.page)
                 .onChange(of: router.reselect[.tasks]) {

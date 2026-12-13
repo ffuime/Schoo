@@ -118,6 +118,7 @@ struct TodayView: View {
                         .padding(.top, 4)
                         .padding(.bottom, 24)
                     }
+                    .tabBottomInset()
                     .navigationTitle(m.title)
                     .navigationSubtitle(m.subtitle)
                 }

@@ -63,8 +63,6 @@ struct SettingsView: View {
                     NavigationLink("チャイムの時刻") { BellEditor() }
                 } header: {
                     Text("時間割")
-                } footer: {
-                    Text("オフにすると、時間割と「今日」から土曜日を外します。")
                 }
                 Section("タイマー") {
                     Stepper("はじめの長さ　\(timerMinutes)分", value: $timerMinutes, in: 5...120, step: 5)
@@ -80,8 +78,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("通知")
-                } footer: {
-                    Text("提出していない課題だけ通知します。")
                 }
                 Section {
                     Toggle("AIを使う", isOn: $aiEnabled.animation())

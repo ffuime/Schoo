@@ -266,3 +266,23 @@ struct ConfirmIconButton: View {
         .accessibilityLabel(label)
     }
 }
+
+// MARK: - 画面下のタブバー・タイマー・取り込みボタンのぶんの余白
+
+extension EnvironmentValues {
+    /// タブの中のスクロールの下に空ける高さ（RootView が入れる）
+    @Entry var tabBottomInset: CGFloat = 0
+}
+
+/// スクロールの最後まで送ったとき、最後の行がタブバーやタイマーに隠れないように空ける
+struct TabBottomInset: ViewModifier {
+    @Environment(\.tabBottomInset) private var inset
+
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, inset, for: .scrollContent)
+    }
+}
+
+extension View {
+    func tabBottomInset() -> some View { modifier(TabBottomInset()) }
+}

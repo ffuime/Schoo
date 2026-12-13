@@ -52,6 +52,7 @@ struct SearchView: View {
                 }
             }
             .listStyle(.plain)
+            .tabBottomInset()
 
             .navigationTitle("検索")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "課題・メモ・テスト範囲を検索")

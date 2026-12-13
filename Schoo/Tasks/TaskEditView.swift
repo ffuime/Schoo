@@ -111,10 +111,6 @@ struct TaskEditView: View {
                         }
                         .pickerStyle(.menu)
                     }
-                } footer: {
-                    if draft.rule != .none {
-                        Text("提出済みにすると、次の回（\(draft.rule.label)）が自動で追加されます。")
-                    }
                 }
                 if !draft.steps.isEmpty {
                     Section {
@@ -124,8 +120,6 @@ struct TaskEditView: View {
                         .onDelete { draft.steps.remove(atOffsets: $0) }
                     } header: {
                         Text("やること（AIの案）")
-                    } footer: {
-                        Text("左にスワイプで消せます。追加すると、課題の「やること」になります。")
                     }
                 }
                 Section("メモ") {
@@ -222,8 +216,6 @@ struct QuickAddView: View {
                 Section {
                     InputField("明日 数学 p.32-35", text: $text, weight: .bold, returnKey: .done,
                                focused: $focused, onSubmit: save)
-                } footer: {
-                    Text("例：「金曜 英作文」「12/20 地学 レポート」「来週火曜 古典 単語テスト」")
                 }
                 if !text.trimmingCharacters(in: .whitespaces).isEmpty {
                     Section("こう追加します") {

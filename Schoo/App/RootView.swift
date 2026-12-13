@@ -19,7 +19,7 @@ struct RootView: View {
     @State private var keyboardHeight: CGFloat = 0
 
     /// タブバー・タイマーに加えて、取り込みボタンのぶんも空ける（最後の行が隠れないように）
-    private let extraBottom: CGFloat = 120
+    private let extraBottom: CGFloat = 150
 
     private var layout: some View {
         let dimmed = router.showCapture
@@ -31,17 +31,15 @@ struct RootView: View {
             ZStack(alignment: .bottomLeading) {
                 // タブの中身。切り替えはアニメーションしない（画面遷移だけ動かす）
                 tabContent
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        Color.clear.frame(height: kb > 0 ? kb : barHeight + extraBottom)
-                    }
-                    .blur(radius: dimmed ? 6 : 0)
+                    .environment(\.tabBottomInset, kb > 0 ? kb : barHeight + extraBottom)
+                    .blur(radius: dimmed ? 16 : 0)
 
                 BottomBar()
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
-                    .blur(radius: dimmed ? 6 : 0)
+                    .blur(radius: dimmed ? 16 : 0)
 
                 if dimmed {
-                    Color.black.opacity(0.45)
+                    Color.black.opacity(0.62)
                         .ignoresSafeArea()
                         .onTapGesture { router.showCapture = false }
                         .transition(.opacity)
@@ -212,7 +210,7 @@ struct BottomBar: View {
 
 // MARK: - タブバー（Claude の iOS アプリと同じ動き）
 // 選んだタブへピルが伸びながら移り（進む側の端が先に動き、後ろの端が追いつく）、
-// タブの上に名前の吹き出しが出る。
+// タブバーをなぞると指の下のタブへ移り、なぞっているあいだだけ名前の吹き出しが出る。
 
 struct TabBar: View {
     @Environment(Router.self) private var router
@@ -220,7 +218,7 @@ struct TabBar: View {
     @State private var lead: CGFloat = 0
     @State private var trail: CGFloat = 1
     @State private var tip: AppTab?
-    @State private var tipToken = 0
+    @State private var barWidth: CGFloat = 1
 
     private let pillSize = CGSize(width: 66, height: 46)
 
@@ -241,6 +239,7 @@ struct TabBar: View {
                 .accessibilityHint(on ? "もう一度押すといちばん上に戻ります" : "")
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .background(alignment: .topLeading) {
             GeometryReader { g in
                 let w = g.size.width / CGFloat(AppTab.allCases.count)
@@ -273,6 +272,7 @@ struct TabBar: View {
             lead = CGFloat(router.tab.rawValue)
             trail = lead + 1
         }
+        .simultaneousGesture(slide)
         .onChange(of: router.tab) { old, new in
             let i = CGFloat(new.rawValue)
             let fast = Animation.spring(response: 0.26, dampingFraction: 0.82)
@@ -284,21 +284,28 @@ struct TabBar: View {
                 withAnimation(fast) { lead = i }
                 withAnimation(slow) { trail = i + 1 }
             }
-            showTip(new)
         }
-        .onChange(of: router.reselect) { showTip(router.tab) }
         .sensoryFeedback(.selection, trigger: router.tab)
         .sensoryFeedback(.impact(weight: .light), trigger: router.reselect)
     }
 
-    private func showTip(_ t: AppTab) {
-        tipToken += 1
-        let token = tipToken
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { tip = t }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
-            guard token == tipToken else { return }
-            withAnimation(.easeOut(duration: 0.25)) { tip = nil }
-        }
+    /// タブバーの上を指でなぞると、指の下のタブへ移る。なぞっているあいだだけ名前を出す
+    private var slide: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { v in
+                let n = AppTab.allCases.count
+                let w = max(1, barWidth / CGFloat(n))
+                let i = min(n - 1, max(0, Int(v.location.x / w)))
+                guard let t = AppTab(rawValue: i) else { return }
+                if router.tab != t { router.tab = t }
+                if tip != t {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) { tip = t }
+                }
+            }
+            .onEnded { _ in
+                // 指を離した瞬間に消す
+                tip = nil
+            }
     }
 }
 

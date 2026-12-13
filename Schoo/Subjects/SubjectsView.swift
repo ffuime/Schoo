@@ -47,6 +47,7 @@ struct SubjectsView: View {
                     }
                 }
                 .listStyle(.plain)
+                .tabBottomInset()
                 .scrollContentBackground(.hidden)
                 .listSectionSpacing(20)
                 .onChange(of: router.reselect[.subjects]) {
@@ -348,8 +349,6 @@ struct SubjectEditView: View {
                     if newGroup {
                         InputField("教科名（例：国語）", text: $group)
                     }
-                } footer: {
-                    Text("「国語」に「論理国語」「古典探究」のように、科目を教科ごとにまとめます。")
                 }
                 Section("色") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
@@ -376,8 +375,6 @@ struct SubjectEditView: View {
                     InputField("1行に1つ（例：体操服）", text: $bring, multiline: true, lines: 2...6)
                 } header: {
                     Text("いつもの持ち物")
-                } footer: {
-                    Text("この科目がある日の持ち物に、候補として出ます。")
                 }
                 if subject != nil && onDelete != nil {
                     Section {

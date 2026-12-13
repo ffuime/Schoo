@@ -47,6 +47,7 @@ struct TestsView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 24)
                 }
+                .tabBottomInset()
                 .onChange(of: router.reselect[.tests]) {
                     if path.isEmpty {
                         withAnimation(.snappy) { proxy.scrollTo("top", anchor: .top) }
@@ -430,6 +431,7 @@ struct ExamDetailView: View {
             }
         }
         .listStyle(.plain)
+        .tabBottomInset()
         .navigationTitle(exam.name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { EntryEditView(entry: $0) }
@@ -547,8 +549,6 @@ struct ExamAddView: View {
                     }
                 } header: {
                     Text("科目")
-                } footer: {
-                    Text("日付・範囲・ページ数は、追加したあとで科目ごとに入れられます。")
                 }
             }
             .navigationTitle("テストを追加")

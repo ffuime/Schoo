@@ -112,6 +112,7 @@ struct SubjectDetailView: View {
             }
         }
         .listStyle(.plain)
+        .tabBottomInset()
         .navigationTitle(subject.label)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
