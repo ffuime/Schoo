@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(ToastCenter.self) private var toast
     @Query private var tasks: [TaskItem]
     @Query private var subjects: [Subject]
+    @AppStorage("saturdayClasses") private var saturday = false
     @AppStorage("remindEve") private var remindEve = true
     @AppStorage("remindMorning") private var remindMorning = true
     @AppStorage("remindEveMin") private var remindEveMin = 20 * 60
@@ -36,8 +37,13 @@ struct SettingsView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
-                Section("時間割") {
+                Section {
+                    Toggle("土曜に授業がある", isOn: $saturday.animation())
                     NavigationLink("チャイムの時刻") { BellEditor() }
+                } header: {
+                    Text("時間割")
+                } footer: {
+                    Text("オフにすると、時間割と「今日」から土曜日を外します。")
                 }
                 Section("タイマー") {
                     Stepper("はじめの長さ　\(timerMinutes)分", value: $timerMinutes, in: 5...120, step: 5)
@@ -88,7 +94,7 @@ struct SettingsView: View {
             .navigationTitle("設定")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { ConfirmIconButton("完了") { dismiss() } }
             }
             .alert("すべてのデータを削除しますか？", isPresented: $confirmDelete) {
                 Button("やめる", role: .cancel) {}

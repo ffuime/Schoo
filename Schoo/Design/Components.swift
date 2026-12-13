@@ -226,3 +226,43 @@ extension View {
         }
     }
 }
+
+// MARK: - シート上部のボタン（文字ではなくアイコン）
+
+/// 閉じる・やめる（×）
+struct CloseIconButton: View {
+    let label: String
+    let action: () -> Void
+
+    init(_ label: String = "閉じる", action: @escaping () -> Void) {
+        self.label = label
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Icon("Xmark", size: 18)
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+/// 保存・追加・完了（✓）
+struct ConfirmIconButton: View {
+    let label: String
+    let action: () -> Void
+
+    init(_ label: String = "完了", action: @escaping () -> Void) {
+        self.label = label
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Icon("Check", size: 20)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(Color.brand)
+        .accessibilityLabel(label)
+    }
+}

@@ -60,7 +60,7 @@ struct TasksView: View {
                         .id("top")
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 16, trailing: 20))
                     if (filter == .open || filter == .all) && day == nil && !inbox.isEmpty {
                         inboxSection
                     }
@@ -69,7 +69,7 @@ struct TasksView: View {
                         StatsCard(tasks: tasks)
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 24, leading: 20, bottom: 24, trailing: 20))
+                            .listRowInsets(EdgeInsets(top: 40, leading: 20, bottom: 24, trailing: 20))
                     }
                 }
                 .listStyle(.plain)
@@ -84,11 +84,19 @@ struct TasksView: View {
             .toolbar {
                 // 2つ並ぶのでピル（グループ）にする
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { askSort() } label: {
+                    Menu {
+                        Picker("並び替え", selection: $sortRaw.animation(.snappy)) {
+                            ForEach(TaskSort.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                    } label: {
                         Icon("Sort", size: 22).foregroundStyle(Color.primary)
                     }
                     .accessibilityLabel("並び替え（\(sort.label)）")
-                    Button { askAdd() } label: {
+                    Menu {
+                        Button { draft = TaskDraft() } label: { Label("課題を手入力", image: "Edit") }
+                        Button { showQuick = true } label: { Label("一行で追加", image: "MagicStar") }
+                        Button { draft = TaskDraft(kind: .todo) } label: { Label("ToDoを追加", image: "CheckSquare") }
+                    } label: {
                         Icon("Plus", size: 24).foregroundStyle(Color.primary)
                     }
                     .accessibilityLabel("課題を追加")
@@ -101,22 +109,6 @@ struct TasksView: View {
         .choiceDialog($dialog)
         .sensoryFeedback(.success, trigger: submitCount)
         .sensoryFeedback(.selection, trigger: sortRaw)
-    }
-
-    private func askSort() {
-        dialog = ChoiceDialog(title: "並び替え", message: "いまは「\(sort.label)」です", choices: TaskSort.allCases.map { x in
-            DialogChoice(title: x == sort ? "✓ \(x.label)" : x.label) {
-                withAnimation(.snappy) { sortRaw = x.rawValue }
-            }
-        })
-    }
-
-    private func askAdd() {
-        dialog = ChoiceDialog(title: "追加", choices: [
-            DialogChoice(title: "課題を手入力") { draft = TaskDraft() },
-            DialogChoice(title: "一行で追加") { showQuick = true },
-            DialogChoice(title: "ToDoを追加") { draft = TaskDraft(kind: .todo) }
-        ])
     }
 
     private func askPostpone(_ t: TaskItem) {
@@ -302,7 +294,7 @@ struct TasksView: View {
                 set: { if $0 { folded.remove(key) } else { folded.insert(key) } }))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 2, trailing: 20))
+                .listRowInsets(EdgeInsets(top: 32, leading: 20, bottom: 4, trailing: 20))
             if !folded.contains(key) {
                 ForEach(items) { row($0) }
             }

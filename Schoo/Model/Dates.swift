@@ -34,6 +34,14 @@ enum D {
 
     static func weekday(_ d: Date) -> Int { cal.component(.weekday, from: d) }
 
+    /// 土曜に授業があるか（設定）
+    static var saturdayClasses: Bool { UserDefaults.standard.bool(forKey: "saturdayClasses") }
+
+    /// その曜日に授業があるか（日曜は休み、土曜は設定しだい）
+    static func hasClasses(_ weekday: Int) -> Bool {
+        weekday != 1 && (weekday != 7 || saturdayClasses)
+    }
+
     static func w(_ d: Date) -> String { weekdays[weekday(d) - 1] }
 
     static func md(_ d: Date) -> String {

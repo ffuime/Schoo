@@ -77,20 +77,20 @@ struct TaskDetailView: View {
                     Picker("予想時間", selection: $task.estMinutes) {
                         ForEach([10, 15, 20, 30, 45, 60, 90, 120], id: \.self) { Text("\($0)分").tag($0) }
                     }
-                    .pickerStyle(.navigationLink)
+                    .pickerStyle(.menu)
                     if task.kind == .task {
                         Picker("提出方法", selection: $task.how) {
                             Text("未設定").tag("")
                             ForEach(TaskItem.hows, id: \.self) { Text($0).tag($0) }
                         }
-                        .pickerStyle(.navigationLink)
+                        .pickerStyle(.menu)
                         TextField("提出先", text: $task.place)
                     }
                     if task.due != nil {
                         Picker("繰り返し", selection: Binding(get: { task.rule }, set: { task.rule = $0 })) {
                             ForEach(RepeatRule.allCases) { Text($0.label).tag($0) }
                         }
-                        .pickerStyle(.navigationLink)
+                        .pickerStyle(.menu)
                     }
                     if let s = task.submittedAt {
                         LabeledContent("提出日") {
@@ -177,7 +177,7 @@ struct TaskDetailView: View {
             .navigationTitle(task.kind.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { ConfirmIconButton("完了") { dismiss() } }
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: subCount)
@@ -241,7 +241,7 @@ struct ImageViewer: View {
             .gesture(MagnifyGesture().onChanged { scale = max(1, min(4, $0.magnification)) })
             .onTapGesture(count: 2) { withAnimation { scale = scale > 1 ? 1 : 2 } }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("閉じる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { CloseIconButton("閉じる") { dismiss() } }
             }
         }
     }

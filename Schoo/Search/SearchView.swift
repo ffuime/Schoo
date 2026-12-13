@@ -60,6 +60,7 @@ struct SearchView: View {
             }
             .onSubmit(of: .search) { remember(query.trimmingCharacters(in: .whitespaces)) }
             .navigationDestination(for: Subject.self) { SubjectDetailView(subject: $0) }
+            .onChange(of: path.count) { _, n in router.depth[.search] = n }
         }
         .sheet(item: $selected) { TaskDetailView(task: $0) }
         .sheet(item: $editingMemo) { MemoEditView(subject: $0.subject, memo: $0) }

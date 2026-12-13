@@ -94,19 +94,19 @@ struct TaskEditView: View {
                     Picker("予想時間", selection: $draft.est) {
                         ForEach([10, 15, 20, 30, 45, 60, 90, 120], id: \.self) { Text("\($0)分").tag($0) }
                     }
-                    .pickerStyle(.navigationLink)
+                    .pickerStyle(.menu)
                     if draft.kind == .task {
                         Picker("提出方法", selection: $draft.how) {
                             ForEach(TaskItem.hows, id: \.self) { Text($0).tag($0) }
                         }
-                        .pickerStyle(.navigationLink)
+                        .pickerStyle(.menu)
                         TextField("提出先（例：朝のSHR前に職員室）", text: $draft.place)
                     }
                     if draft.hasDue {
                         Picker("繰り返し", selection: $draft.rule) {
                             ForEach(RepeatRule.allCases) { Text($0.label).tag($0) }
                         }
-                        .pickerStyle(.navigationLink)
+                        .pickerStyle(.menu)
                     }
                 } footer: {
                     if draft.rule != .none {
@@ -134,9 +134,9 @@ struct TaskEditView: View {
             .navigationTitle(draft.candidate == nil ? (draft.kind == .task ? "課題を追加" : "ToDoを追加") : "直して追加")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CloseIconButton("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") { save() }
+                    ConfirmIconButton("追加") { save() }
                 }
             }
             .alert("題名を入れてください", isPresented: $emptyAlert) {
@@ -178,7 +178,7 @@ struct SubjectPicker: View {
                 .tag(Subject?.some(s))
             }
         }
-        .pickerStyle(.navigationLink)
+        .pickerStyle(.menu)
     }
 }
 
@@ -220,9 +220,9 @@ struct QuickAddView: View {
             .navigationTitle("一行で追加")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CloseIconButton("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") { save() }
+                    ConfirmIconButton("追加") { save() }
                 }
             }
         }

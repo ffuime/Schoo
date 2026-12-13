@@ -15,7 +15,7 @@ struct SubjectsView: View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 30) {
+                    VStack(alignment: .leading, spacing: 44) {
                         Color.clear.frame(height: 0).id("top")
                         TimetableCard(subjects: subjects, periods: periods, count: periodCount)
                         VStack(alignment: .leading, spacing: 2) {
@@ -46,6 +46,7 @@ struct SubjectsView: View {
             .navigationTitle("科目")
             .navigationSubtitle("\(subjects.count)科目 ・ 時間割はコマをタップして変更")
             .navigationDestination(for: Subject.self) { SubjectDetailView(subject: $0) }
+            .onChange(of: path.count) { _, n in router.depth[.subjects] = n }
             .toolbar {
                 // 2つ並ぶのでピル（グループ）にする
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -101,22 +102,15 @@ struct SubjectRow: View {
 
 // MARK: - 時間割
 
-/// 時間割のコマ（どの曜日の何限か）
-struct SlotRef: Identifiable, Hashable {
-    let weekday: Int
-    let index: Int
-    var id: Int { weekday * 10 + index }
-}
-
 struct TimetableCard: View {
     let subjects: [Subject]
     let periods: [Period]
     let count: Int
     @Environment(\.modelContext) private var context
-    @State private var editing: SlotRef?
+    @AppStorage("saturdayClasses") private var saturday = false
 
     private var days: [Int] {
-        periods.contains { $0.weekday == 7 && $0.subject != nil } ? [2, 3, 4, 5, 6, 7] : [2, 3, 4, 5, 6]
+        saturday ? [2, 3, 4, 5, 6, 7] : [2, 3, 4, 5, 6]
     }
 
     var body: some View {
@@ -150,20 +144,25 @@ struct TimetableCard: View {
                 }
             }
         }
-        .sheet(item: $editing) { ref in
-            SlotPicker(ref: ref, subjects: subjects,
-                       current: periods.first { $0.weekday == ref.weekday && $0.index == ref.index }?.subject) { s in
-                assign(ref.weekday, ref.index, s)
-            }
-            .presentationDetents([.medium, .large])
-        }
         .sensoryFeedback(.selection, trigger: periods.map { $0.subject?.name ?? "" })
     }
 
     private func cell(_ wd: Int, _ i: Int, today: Bool) -> some View {
         let p = periods.first { $0.weekday == wd && $0.index == i }
         let s = p?.subject
-        return Button { editing = SlotRef(weekday: wd, index: i) } label: {
+        return Menu {
+            ForEach(subjects) { x in
+                Button {
+                    assign(wd, i, x)
+                } label: {
+                    if x == s { Label(x.name, image: "Check") } else { Text(x.name) }
+                }
+            }
+            if s != nil {
+                Divider()
+                Button("空きにする", role: .destructive) { assign(wd, i, nil) }
+            }
+        } label: {
             Text(s?.label ?? "")
                 .font(.seed(11, .bold))
                 .lineLimit(2)
@@ -181,6 +180,7 @@ struct TimetableCard: View {
                     }
                 }
         }
+        .menuStyle(.button)
         .buttonStyle(PressScale())
         .accessibilityLabel("\(D.weekdays[wd - 1])曜\(i)限、\(s?.name ?? "空き")")
     }
@@ -191,55 +191,6 @@ struct TimetableCard: View {
                 if let s { p.subject = s } else { context.delete(p) }
             } else if let s {
                 context.insert(Period(weekday: wd, index: i, subject: s))
-            }
-        }
-    }
-}
-
-/// コマに入れる科目を選ぶ
-struct SlotPicker: View {
-    let ref: SlotRef
-    let subjects: [Subject]
-    let current: Subject?
-    let onPick: (Subject?) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(subjects) { s in
-                        Button {
-                            onPick(s)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 10) {
-                                SubjectDot(color: s.color, size: 10)
-                                Text(s.name).font(.seed(16, .bold))
-                                Spacer()
-                                if s == current {
-                                    Icon("TickSquare", filled: true, size: 22).foregroundStyle(Color.brand)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(s == current ? .isSelected : [])
-                    }
-                }
-                if current != nil {
-                    Section {
-                        Button("空きにする", role: .destructive) {
-                            onPick(nil)
-                            dismiss()
-                        }
-                    }
-                }
-            }
-            .navigationTitle("\(D.weekdays[ref.weekday - 1])曜 \(ref.index)限")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
             }
         }
     }
@@ -298,7 +249,7 @@ struct CloseButton: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     func body(content: Content) -> some View {
         content.toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) { ConfirmIconButton("完了") { dismiss() } }
         }
     }
 }
@@ -368,9 +319,9 @@ struct SubjectEditView: View {
             .navigationTitle(subject == nil ? "科目を追加" : "科目を編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CloseIconButton("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    ConfirmIconButton("保存") { save() }
                 }
             }
             .alert("科目名を入れてください", isPresented: $emptyAlert) {

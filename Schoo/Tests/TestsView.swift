@@ -19,7 +19,7 @@ struct TestsView: View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 30) {
+                    VStack(alignment: .leading, spacing: 44) {
                         Color.clear.frame(height: 0).id("top")
                         if let u = next {
                             UpcomingExamCard(exam: u) { editing = $0 }
@@ -59,6 +59,7 @@ struct TestsView: View {
             .navigationTitle("テスト")
             .navigationSubtitle(next.map { "\($0.name)まであと\(max(0, D.offset($0.start, from: now)))日" } ?? "")
             .navigationDestination(for: Exam.self) { ExamDetailView(exam: $0) }
+            .onChange(of: path.count) { _, n in router.depth[.tests] = n }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: { Icon("Plus", size: 24).foregroundStyle(Color.primary) }
@@ -369,7 +370,6 @@ struct ExamDetailView: View {
     @Query(sort: \Subject.order) private var subjects: [Subject]
     @State private var editing: ExamEntry?
     @State private var confirmDelete = false
-    @State private var dialog: ChoiceDialog?
 
     var body: some View {
         List {
@@ -411,15 +411,15 @@ struct ExamDetailView: View {
                 }
                 let rest = subjects.filter { s in !(exam.entries ?? []).contains { $0.subject == s } }
                 if !rest.isEmpty {
-                    Button {
-                        dialog = ChoiceDialog(title: "科目を追加", choices: rest.map { s in
-                            DialogChoice(title: s.name) {
+                    Menu {
+                        ForEach(rest) { s in
+                            Button(s.name) {
                                 let e = ExamEntry(subject: s, date: exam.start)
                                 context.insert(e)
                                 e.exam = exam
                                 editing = e
                             }
-                        })
+                        }
                     } label: {
                         Label("科目を追加", image: "AddCircle")
                     }
@@ -433,7 +433,6 @@ struct ExamDetailView: View {
         .navigationTitle(exam.name)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { EntryEditView(entry: $0) }
-        .choiceDialog($dialog)
         .alert("「\(exam.name)」を削除しますか？", isPresented: $confirmDelete) {
             Button("削除する", role: .destructive) {
                 let target = exam
@@ -497,7 +496,7 @@ struct EntryEditView: View {
             .navigationTitle(entry.subject?.name ?? "テスト")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { ConfirmIconButton("完了") { dismiss() } }
             }
         }
     }
@@ -555,9 +554,9 @@ struct ExamAddView: View {
             .navigationTitle("テストを追加")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CloseIconButton("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("追加") { save() }
+                    ConfirmIconButton("追加") { save() }
                 }
             }
             .alert("テストの名前を入れてください", isPresented: $emptyAlert) {

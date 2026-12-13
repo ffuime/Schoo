@@ -16,10 +16,15 @@ struct RootView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var reading = false
     @State private var barHeight: CGFloat = 150
+    @State private var keyboardUp = false
+
+    /// タブバーとタイマーのぶんに足す余白（最後の行が隠れないように）
+    private let extraBottom: CGFloat = 36
 
     var body: some View {
         @Bindable var router = router
-        ZStack(alignment: .bottom) {
+        let dimmed = router.showCapture
+        ZStack(alignment: .bottomLeading) {
             // タブの中身。切り替えはアニメーションしない（画面遷移だけ動かす）
             ZStack {
                 ForEach(AppTab.allCases) { t in
@@ -31,11 +36,18 @@ struct RootView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: barHeight)
+                Color.clear.frame(height: keyboardUp ? 0 : barHeight + extraBottom)
             }
+            .blur(radius: dimmed ? 6 : 0)
 
-            if router.showCapture {
-                Color.black.opacity(0.16)
+            // 入力中もタブバーとタイマーは元の場所（キーボードの下）のまま
+            BottomBar()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+                .blur(radius: dimmed ? 6 : 0)
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+
+            if dimmed {
+                Color.black.opacity(0.32)
                     .ignoresSafeArea()
                     .onTapGesture { router.showCapture = false }
                     .transition(.opacity)
@@ -43,16 +55,30 @@ struct RootView: View {
                     .accessibilityAddTraits(.isButton)
             }
 
-            BottomBar(onPick: pick)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
-                .ignoresSafeArea(.keyboard, edges: .bottom)
+            // 取り込みボタンだけは、入力中はキーボードの上へ動く
+            let visible = router.atRoot
+            CaptureMenu(onPick: pick)
+                .offset(x: -CaptureGeo.edge)
+                .padding(.bottom, keyboardUp ? 6 : barHeight - BottomBar.topPadding + 2)
+                .opacity(visible ? 1 : 0)
+                .allowsHitTesting(visible)
+                .accessibilityHidden(!visible)
+                .animation(.easeInOut(duration: 0.2), value: visible)
         }
-        .animation(.easeOut(duration: 0.2), value: router.showCapture)
+        .animation(.easeOut(duration: 0.22), value: dimmed)
+        .animation(.spring(response: 0.32, dampingFraction: 0.9), value: keyboardUp)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardUp = false
+        }
+        .onChange(of: router.atRoot) { _, v in if !v { router.showCapture = false } }
         .overlay(alignment: .top) {
             ToastView().padding(.top, 4)
         }
         .sheet(isPresented: $router.showSettings) { SettingsView() }
-        .fullScreenCover(isPresented: $router.showTimer) { TimerScreen() }
+        .sheet(isPresented: $router.showTimer) { TimerScreen() }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in Task { await read(image) } }
                 .ignoresSafeArea()
@@ -114,23 +140,18 @@ struct RootView: View {
     }
 }
 
-// MARK: - 画面下（タイマー・タブバー・取り込み）
+// MARK: - 画面下（タイマー・タブバー）
 
 struct BottomBar: View {
-    let onPick: (CaptureChoice) -> Void
+    static let topPadding: CGFloat = 14
 
     var body: some View {
         VStack(spacing: 6) {
             TimerAccessory()
-                .overlay(alignment: .bottomLeading) {
-                    // 取り込みボタンの下端をタイマーの縦の真ん中に合わせる
-                    CaptureMenu(onPick: onPick)
-                        .offset(x: -16 - CaptureGeo.edge, y: -TimerAccessory.height / 2)
-                }
             TabBar()
         }
         .padding(.horizontal, 16)
-        .padding(.top, 14)
+        .padding(.top, Self.topPadding)
         .background(alignment: .bottom) {
             LinearGradient(stops: [
                 .init(color: Color.page.opacity(0), location: 0),
@@ -184,7 +205,33 @@ struct TabBar: View {
     }
 }
 
-// MARK: - タイマー（パステルの帯で残りの長さを表す）
+// MARK: - タイマー（Apple Music のミニプレーヤーのような Liquid Glass の帯）
+
+extension Color {
+    /// タイマーの背景の、時間が過ぎたほうの薄い灰色
+    static let timerGray = Color.dynamic("ECECF0", "2A2A2E")
+}
+
+/// パステル → 薄い灰色の 2 色のグラデーション。色の境目が残り時間の割合の位置に来る
+struct TimerGradient: View {
+    let fraction: Double
+    var ended = false
+    /// 境目のぼかし幅（全体に対する割合）
+    var softness: Double = 0.14
+
+    var body: some View {
+        let f = max(0, min(1, fraction))
+        let a = ended ? Color.pastelDanger : Color.pastelA
+        LinearGradient(stops: ended ? [
+            .init(color: a, location: 0), .init(color: a, location: 1)
+        ] : [
+            .init(color: a, location: 0),
+            .init(color: a, location: max(0, f - softness / 2)),
+            .init(color: .timerGray, location: min(1, f + softness / 2)),
+            .init(color: .timerGray, location: 1)
+        ], startPoint: .leading, endPoint: .trailing)
+    }
+}
 
 struct TimerAccessory: View {
     static let height: CGFloat = 52
@@ -226,21 +273,13 @@ struct TimerAccessory: View {
             .padding(.leading, 16)
             .padding(.trailing, 6)
             .frame(height: Self.height)
-            .background(alignment: .leading) {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.well)
-                        LinearGradient(
-                            colors: done || ended
-                                ? [Color.pastelDanger, Color.pastelDanger.opacity(0.6)]
-                                : [Color.pastelA, Color.pastelB.opacity(0.9), Color.pastelC.opacity(0.7)],
-                            startPoint: .leading, endPoint: .trailing)
-                        .frame(width: g.size.width * (done || ended ? 1 : timer.fraction(at: ctx.date)))
-                        .animation(.linear(duration: 1), value: left)
-                    }
-                }
+            .background {
+                TimerGradient(fraction: timer.fraction(at: ctx.date), ended: done || ended)
+                    .opacity(0.9)
+                    .animation(.linear(duration: 1), value: Int(left))
             }
             .clipShape(.capsule)
+            .glassEffect(.regular.interactive(), in: .capsule)
             .onChange(of: ended) { _, v in if v { timer.finish() } }
         }
         .sensoryFeedback(.selection, trigger: timer.running)
@@ -248,13 +287,12 @@ struct TimerAccessory: View {
     }
 }
 
-// MARK: - タイマーの全画面（Apple Music の再生画面のような操作）
+// MARK: - タイマーのシート（Apple Music の再生画面のような操作）
 
 struct TimerScreen: View {
     @Environment(FocusTimer.self) private var timer
     @Environment(\.dismiss) private var dismiss
     @State private var scrub: TimeInterval?
-    @State private var pull: CGFloat = 0
     @FocusState private var nameFocused: Bool
 
     static let presets = [5, 10, 15, 25, 30, 45, 60, 90]
@@ -264,17 +302,18 @@ struct TimerScreen: View {
         VStack(spacing: 0) {
             HStack {
                 Button { dismiss() } label: {
-                    Icon("ChevronDown", size: 22)
+                    Icon("Xmark", size: 18)
                         .frame(width: 44, height: 44)
+                        .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("閉じる")
                 Spacer()
             }
-            .padding(.top, 8)
+            .padding(.top, 16)
 
-            Spacer(minLength: 24)
+            Spacer(minLength: 20)
 
             VStack(spacing: 6) {
                 TextField("やること", text: $timer.name)
@@ -287,7 +326,7 @@ struct TimerScreen: View {
                 }
             }
 
-            Spacer(minLength: 24)
+            Spacer(minLength: 20)
 
             TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
                 let left = scrub ?? timer.remaining(at: ctx.date)
@@ -345,7 +384,7 @@ struct TimerScreen: View {
             .sensoryFeedback(.impact(weight: .medium), trigger: timer.running)
             .sensoryFeedback(.impact(weight: .light), trigger: timer.total)
 
-            Spacer(minLength: 24)
+            Spacer(minLength: 20)
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("時間").font(.seed(13, .bold)).foregroundStyle(.secondary)
@@ -363,22 +402,11 @@ struct TimerScreen: View {
         }
         .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            LinearGradient(colors: [Color.pastelA, Color.pastelB, Color.page], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground {
+            LinearGradient(colors: [Color.pastelA, Color.timerGray], startPoint: .top, endPoint: .bottom)
         }
-        .offset(y: pull)
-        .gesture(
-            DragGesture()
-                .onChanged { v in pull = max(0, v.translation.height) }
-                .onEnded { v in
-                    if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
-                        dismiss()
-                    } else {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { pull = 0 }
-                    }
-                }
-        )
     }
 }
 
@@ -444,119 +472,108 @@ struct SeekBar: View {
     }
 }
 
-// MARK: - 左端の取り込みボタン（にゅっと出てくるメニュー）
+// MARK: - 左端の取り込みボタン（端から液体がにゅっと分かれて出てくるメニュー）
 
 enum CaptureChoice: CaseIterable {
     case camera, library
     var icon: String { self == .camera ? "Camera" : "Gallery" }
-    var label: String { self == .camera ? "カメラで撮る" : "写真から" }
+    var label: String { self == .camera ? "カメラで撮る" : "ライブラリから取り込む" }
 }
 
-/// 取り込みボタンの寸法（下端＝タイマーの縦の真ん中）
+/// 取り込みボタンの寸法。原点は描く範囲の左上で、x = edge が画面の左端
 enum CaptureGeo {
-    /// 画面の外にはみ出させる幅（ぼかしで端が欠けないように）
-    static let edge: CGFloat = 30
-    static let size = CGSize(width: 300, height: 300)
-    static let bandWidth: CGFloat = 46
-    static let top: CGFloat = 120
-    static let bandTop: CGFloat = 178
-    /// タイマーの角の中心（左端から 16 + 26）と、そこからの半径
-    static var arcCenter: CGPoint { CGPoint(x: edge + 16 + TimerAccessory.height / 2, y: size.height) }
-    static var arcRadius: CGFloat { 16 + TimerAccessory.height / 2 }
-    static var shoulder: CGFloat { size.height - arcRadius - 22 }
-    static var iconCenter: CGPoint { CGPoint(x: edge + 21, y: (bandTop + shoulder) / 2 + 4) }
+    /// 画面の左外に取る幅（ぼかしで形が欠けないように）
+    static let edge: CGFloat = 48
+    static let size = CGSize(width: 360, height: 260)
 
-    static func target(_ c: CaptureChoice) -> CGPoint {
-        CGPoint(x: edge + 108, y: c == .camera ? iconCenter.y - 70 : iconCenter.y - 2)
+    /// 閉じているとき：画面の端からふくらんだ塊
+    static let bump = CGPoint(x: edge - 10, y: 200)
+    static let bumpR = CGSize(width: 38, height: 42)
+
+    /// 開いたとき：端から離れた縦長のカプセル
+    static let capsule = CGPoint(x: edge + 16 + 26, y: 184)
+    static let capsuleR = CGSize(width: 26, height: 56)
+    static let itemGap: CGFloat = 27
+
+    static func item(_ c: CaptureChoice) -> CGPoint {
+        CGPoint(x: capsule.x, y: capsule.y + (c == .camera ? -itemGap : itemGap))
     }
 
-    static let itemRadius: CGFloat = 27
+    static var labelX: CGFloat { capsule.x + capsuleR.width + 14 }
 
-    /// 取り込みボタンの形
-    static func blob() -> Path {
-        var p = Path()
-        let e = edge, w = edge + bandWidth, h = size.height
-        let c = arcCenter, r = arcRadius
-        let k: CGFloat = 0.5523
-        p.move(to: CGPoint(x: 0, y: top))
-        p.addLine(to: CGPoint(x: e, y: top))
-        p.addCurve(to: CGPoint(x: w, y: bandTop),
-                   control1: CGPoint(x: e, y: top + (bandTop - top) * 0.45),
-                   control2: CGPoint(x: w, y: top + (bandTop - top) * 0.5))
-        p.addLine(to: CGPoint(x: w, y: shoulder))
-        p.addCurve(to: CGPoint(x: c.x, y: c.y - r),
-                   control1: CGPoint(x: w, y: shoulder + 14),
-                   control2: CGPoint(x: w - 2, y: c.y - r))
-        // タイマーの角と同じ中心の四分円
-        p.addCurve(to: CGPoint(x: c.x - r, y: c.y),
-                   control1: CGPoint(x: c.x - k * r, y: c.y - r),
-                   control2: CGPoint(x: c.x - r, y: c.y - k * r))
-        p.addLine(to: CGPoint(x: 0, y: h))
-        p.closeSubpath()
-        return p
+    /// 選べる行（カプセルから文字の先まで）
+    static func row(_ c: CaptureChoice) -> CGRect {
+        let p = item(c)
+        return CGRect(x: capsule.x - capsuleR.width - 6, y: p.y - itemGap, width: 290, height: itemGap * 2)
     }
+
+    /// 閉じているときに押せる範囲
+    static var handle: CGRect {
+        CGRect(x: edge, y: bump.y - 52, width: 46, height: 104)
+    }
+
+    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
 }
 
-/// メタボール（ぼかし＋しきい値）で、ボタンから丸がにゅっと分かれて出てくる
-struct GooeyLayer: View, Animatable {
+/// 液体の本体。Canvas に Path（ベジェ曲線）で描き、ぼかし＋しきい値で溶け合わせる。
+/// - progress: 0 で端の塊、1 で離れたカプセル（ばねで 1 を少し越える）
+/// - nub: 選びかけの項目の横にできる小さなふくらみ（0〜1）
+struct CaptureLiquid: View, Animatable {
     var progress: CGFloat
-    var hover: CaptureChoice?
+    var nub: CGFloat
+    var nubY: CGFloat
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(progress, AnimatablePair(nub, nubY)) }
+        set {
+            progress = newValue.first
+            nub = newValue.second.first
+            nubY = newValue.second.second
+        }
     }
 
-    private func center(_ c: CaptureChoice) -> CGPoint {
-        let a = CaptureGeo.iconCenter, b = CaptureGeo.target(c)
-        let p = progress
-        return CGPoint(x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p)
-    }
-
-    private func radius(_ c: CaptureChoice) -> CGFloat {
-        let p = max(0, min(1.2, progress))
-        return CaptureGeo.itemRadius * (0.35 + 0.65 * p) + (hover == c ? 5 : 0)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        let g = CaptureGeo.self
+        let p = max(0, min(1, progress))
+        // 移動中ほど大きく揺れる。開いたあとも少しだけ揺れ続ける
+        let travel = CGFloat(sin(Double(p) * .pi))
+        TimelineView(.animation(minimumInterval: nil, paused: progress < 0.001 || reduceMotion)) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
             Canvas { ctx, _ in
-                ctx.addFilter(.alphaThreshold(min: 0.5, color: Color.well))
-                ctx.addFilter(.blur(radius: 9))
+                ctx.addFilter(.alphaThreshold(min: 0.5, color: .primary))
+                ctx.addFilter(.blur(radius: 10))
                 ctx.drawLayer { l in
-                    l.fill(CaptureGeo.blob(), with: .color(.black))
-                    for c in CaptureChoice.allCases {
-                        let o = center(c), r = radius(c)
-                        l.fill(Path(ellipseIn: CGRect(x: o.x - r, y: o.y - r, width: r * 2, height: r * 2)), with: .color(.black))
+                    let fill = GraphicsContext.Shading.color(.black)
+                    // 画面の外側の帯。ここと塊が溶け合って、端からしずくが垂れたような裾になる
+                    l.fill(Path(CGRect(x: 0, y: g.bump.y - 84, width: g.edge - 4, height: 168)), with: fill)
+
+                    // 端に残る塊（開くと端へ引っ込む）
+                    l.fill(LiquidPath.blob(center: CGPoint(x: g.bump.x - 48 * p, y: g.bump.y),
+                                           rx: g.bumpR.width, ry: g.bumpR.height * (1 - 0.3 * p)),
+                           with: fill)
+
+                    // 分かれて出ていくカプセル。進む向きに伸び、体積を保つように縦に縮む
+                    let c = CGPoint(x: g.lerp(g.bump.x, g.capsule.x, progress),
+                                    y: g.lerp(g.bump.y, g.capsule.y, progress))
+                    let rx = g.lerp(g.bumpR.width, g.capsuleR.width, progress) + 9 * travel
+                    let ry = g.lerp(g.bumpR.height, g.capsuleR.height, progress) - 6 * travel
+                    let wobble = reduceMotion ? 0 : 0.08 * travel + 0.018 * p
+                    l.fill(LiquidPath.blob(center: c, rx: rx, ry: ry, squareness: 2 + 1.4 * p,
+                                           time: t, wobble: wobble, seed: 0.7),
+                           with: fill)
+
+                    // 選びかけの項目の横のふくらみ
+                    if nub > 0.01 && p > 0.5 {
+                        let r = 12 * nub
+                        l.fill(Path(ellipseIn: CGRect(x: c.x + rx - 4 + 8 * nub - r, y: nubY - r,
+                                                      width: r * 2, height: r * 2)), with: fill)
                     }
                 }
             }
-            .frame(width: CaptureGeo.size.width, height: CaptureGeo.size.height)
-
-            // ボタンのアイコン（開くと消える）
-            Icon("Camera", size: 20)
-                .position(CaptureGeo.iconCenter)
-                .opacity(Double(max(0, 1 - progress * 2)))
-
-            ForEach(CaptureChoice.allCases, id: \.self) { c in
-                let o = center(c)
-                Icon(c.icon, filled: hover == c, size: 24)
-                    .foregroundStyle(hover == c ? Color.brand : Color.primary)
-                    .scaleEffect(hover == c ? 1.15 : 1)
-                    .position(o)
-                    .opacity(Double(max(0, min(1, progress * 1.6 - 0.4))))
-                Text(c.label)
-                    .font(.seed(14, .heavy))
-                    .foregroundStyle(hover == c ? Color.brand : Color.primary)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.page.opacity(0.9)))
-                    .position(x: o.x + CaptureGeo.itemRadius + 52, y: o.y)
-                    .opacity(Double(max(0, min(1, progress * 2 - 1))))
-            }
         }
-        .frame(width: CaptureGeo.size.width, height: CaptureGeo.size.height, alignment: .topLeading)
+        .frame(width: g.size.width, height: g.size.height)
         .allowsHitTesting(false)
     }
 }
@@ -566,53 +583,90 @@ struct CaptureMenu: View {
     @Environment(Router.self) private var router
     @State private var progress: CGFloat = 0
     @State private var hover: CaptureChoice?
+    @State private var nub: CGFloat = 0
+    @State private var nubY: CGFloat = CaptureGeo.capsule.y
     @State private var dragging = false
     @State private var moved = false
     @State private var wasOpen = false
     @State private var picked = 0
 
-    /// 指がこれより離れたら、どちらも選ばない
-    private let reach: CGFloat = 70
+    /// 指が項目からこれより離れたら、どちらも選ばない
+    private let reach: CGFloat = 48
 
     var body: some View {
-        let geo = CaptureGeo.self
+        let g = CaptureGeo.self
+        let p = max(0, min(1, progress))
+        let open = router.showCapture
         ZStack(alignment: .topLeading) {
-            GooeyLayer(progress: progress, hover: hover)
+            CaptureLiquid(progress: progress, nub: nub, nubY: nubY)
 
-            // ボタンの当たり判定
-            Color.clear
-                .frame(width: geo.bandWidth + 8, height: geo.size.height - geo.top)
-                .contentShape(Rectangle())
-                .position(x: geo.edge + (geo.bandWidth + 8) / 2, y: (geo.top + geo.size.height) / 2)
-                .gesture(press)
-                .accessibilityElement()
-                .accessibilityLabel("課題を取り込む")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { router.showCapture = true }
+            // 閉じているときのアイコン
+            Icon("CameraAdd", size: 20)
+                .foregroundStyle(Color(.systemBackground))
+                .position(x: g.edge + 13, y: g.bump.y)
+                .opacity(Double(max(0, 1 - p * 2.5)))
+                .allowsHitTesting(false)
 
-            // タップで開いたときは、丸をタップして選ぶ
-            if router.showCapture && !dragging {
+            // 開いたときの項目（カプセルの中のアイコンと、右の文字）
+            ForEach(CaptureChoice.allCases, id: \.self) { c in
+                let on = hover == c
+                let at = CaptureGeo.item(c)
+                let y = g.lerp(g.bump.y, at.y, progress)
+                Icon(c.icon, filled: on, size: 24)
+                    .foregroundStyle(Color(.systemBackground))
+                    .scaleEffect(on ? 1.18 : 1)
+                    .position(x: g.lerp(g.bump.x, at.x, progress), y: y)
+                    .opacity(Double(max(0, min(1, p * 2.2 - 1.1))))
+                    .allowsHitTesting(false)
+                Text(c.label)
+                    .font(.seed(17, .heavy))
+                    .foregroundStyle(on ? Color.brand : Color.primary)
+                    .fixedSize()
+                    .frame(width: 240, alignment: .leading)
+                    .offset(x: (1 - p) * -24 + (on ? 4 : 0))
+                    .position(x: g.labelX + 120, y: at.y)
+                    .opacity(Double(max(0, min(1, p * 2.5 - 1.5))))
+                    .allowsHitTesting(false)
+            }
+
+            // 閉じているときに押す場所（端の塊）
+            if !open || dragging {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .frame(width: g.handle.width, height: g.handle.height)
+                    .position(x: g.handle.midX, y: g.handle.midY)
+                    .gesture(press)
+                    .accessibilityElement()
+                    .accessibilityLabel("課題を取り込む")
+                    .accessibilityHint("カメラかライブラリから取り込みます")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { router.showCapture = true }
+            }
+
+            // タップで開いたときは、行をタップして選ぶ
+            if open && !dragging {
                 ForEach(CaptureChoice.allCases, id: \.self) { c in
+                    let r = g.row(c)
                     Button { choose(c) } label: {
                         Color.clear
-                            .frame(width: geo.itemRadius * 2 + 100, height: geo.itemRadius * 2 + 6)
+                            .frame(width: r.width, height: r.height)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .position(x: geo.target(c).x + 50, y: geo.target(c).y)
+                    .position(x: r.midX, y: r.midY)
                     .accessibilityLabel(c.label)
                 }
             }
         }
-        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         .coordinateSpace(.named("capture"))
-        .onChange(of: router.showCapture) { _, v in
-            withAnimation(v ? .spring(response: 0.5, dampingFraction: 0.62) : .spring(response: 0.36, dampingFraction: 0.85)) {
+        .onChange(of: open) { _, v in
+            withAnimation(v ? .spring(response: 0.55, dampingFraction: 0.6) : .spring(response: 0.42, dampingFraction: 0.82)) {
                 progress = v ? 1 : 0
             }
-            if !v { hover = nil }
+            if !v { setHover(nil) }
         }
-        .sensoryFeedback(.impact(weight: .medium), trigger: router.showCapture) { _, v in v }
+        .sensoryFeedback(.impact(weight: .medium), trigger: open) { _, v in v }
         .sensoryFeedback(.selection, trigger: hover)
         .sensoryFeedback(.success, trigger: picked)
     }
@@ -626,19 +680,12 @@ struct CaptureMenu: View {
                     wasOpen = router.showCapture
                     router.showCapture = true
                 }
-                let dist = hypot(v.translation.width, v.translation.height)
-                if dist > 10 { moved = true }
+                if hypot(v.translation.width, v.translation.height) > 10 { moved = true }
                 guard moved else { return }
                 let near = CaptureChoice.allCases
-                    .map { c -> (CaptureChoice, CGFloat) in
-                        let t = CaptureGeo.target(c)
-                        return (c, hypot(v.location.x - t.x, v.location.y - t.y))
-                    }
+                    .map { c in (c, distance(v.location, CaptureGeo.row(c))) }
                     .min { $0.1 < $1.1 }
-                let next = near.flatMap { $0.1 < reach ? $0.0 : nil }
-                if next != hover {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = next }
-                }
+                setHover(near.flatMap { $0.1 < reach ? $0.0 : nil })
             }
             .onEnded { _ in
                 dragging = false
@@ -650,15 +697,32 @@ struct CaptureMenu: View {
                 if let h = hover {
                     choose(h)
                 } else {
+                    // 指が離れすぎていたら、どちらも選ばない
                     router.showCapture = false
                 }
             }
     }
 
+    private func setHover(_ c: CaptureChoice?) {
+        guard c != hover else { return }
+        hover = c
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
+            if let c { nubY = CaptureGeo.item(c).y }
+            nub = c == nil ? 0 : 1
+        }
+    }
+
+    /// 点から四角形までの距離（中なら 0）
+    private func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
+        let dx = max(r.minX - p.x, 0, p.x - r.maxX)
+        let dy = max(r.minY - p.y, 0, p.y - r.maxY)
+        return hypot(dx, dy)
+    }
+
     private func choose(_ c: CaptureChoice) {
         picked += 1
         router.showCapture = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { onPick(c) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { onPick(c) }
     }
 }
 

@@ -29,6 +29,7 @@ struct TodayModel {
     }
 
     static func slots(for weekday: Int, periods: [Period]) -> [ClassSlot] {
+        guard D.hasClasses(weekday) else { return [] }
         let bell = Bell.load()
         let count = Bell.periodCount
         return periods
@@ -77,7 +78,7 @@ struct TodayModel {
     func nextSchoolDay(_ periods: [Period]) -> Date {
         for i in 1...7 {
             let d = D.add(i, to: now)
-            if periods.contains(where: { $0.weekday == D.weekday(d) && $0.subject != nil }) { return d }
+            if D.hasClasses(D.weekday(d)) && periods.contains(where: { $0.weekday == D.weekday(d) && $0.subject != nil }) { return d }
         }
         return D.add(1, to: now)
     }
@@ -100,15 +101,16 @@ struct TodayView: View {
     @State private var selected: TaskItem?
     @State private var draft: TaskDraft?
     @State private var memoSubject: Subject?
-    @State private var dialog: ChoiceDialog?
+    @AppStorage("saturdayClasses") private var saturday = false
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 TimelineView(.everyMinute) { ctx in
+                    let _ = saturday
                     let m = TodayModel(now: ctx.date, periods: periods, tasks: tasks, exams: exams)
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 26) {
+                        VStack(alignment: .leading, spacing: 44) {
                             Color.clear.frame(height: 0).id("top")
                             sections(m)
                         }
@@ -136,7 +138,6 @@ struct TodayView: View {
         .sheet(item: $selected) { TaskDetailView(task: $0) }
         .sheet(item: $draft) { TaskEditView(draft: $0) }
         .sheet(item: $memoSubject) { MemoEditView(subject: $0) }
-        .choiceDialog($dialog)
     }
 
     @ViewBuilder
@@ -228,7 +229,9 @@ struct TodayView: View {
             HStack {
                 Text("のこり\(c.end - m.nowMin)分").font(.seed(14, .bold))
                 Spacer()
-                Button { addToSubject(c.subject) } label: {
+                Menu {
+                    addMenu(c.subject)
+                } label: {
                     HStack(spacing: 6) {
                         Icon("Plus", size: 16)
                         Text("教科に追加").font(.seed(14, .bold))
@@ -237,6 +240,7 @@ struct TodayView: View {
                     .frame(minHeight: 36)
                 }
                 .buttonStyle(.glass)
+                .accessibilityLabel("\(c.subject.name)に追加")
             }
             ProgressBar(value: pct, color: c.subject.color)
             ForEach(ts) { t in
@@ -255,12 +259,12 @@ struct TodayView: View {
         }
     }
 
-    private func addToSubject(_ s: Subject) {
-        dialog = ChoiceDialog(title: "\(s.name)に追加", choices: [
-            DialogChoice(title: "課題") { draft = TaskDraft(kind: .task, subject: s) },
-            DialogChoice(title: "ToDo") { draft = TaskDraft(kind: .todo, subject: s) },
-            DialogChoice(title: "メモ") { memoSubject = s }
-        ])
+    /// 「教科に追加」のドロップダウンメニュー
+    @ViewBuilder
+    private func addMenu(_ s: Subject) -> some View {
+        Button { draft = TaskDraft(kind: .task, subject: s) } label: { Label("課題を追加", image: "ClipboardText") }
+        Button { draft = TaskDraft(kind: .todo, subject: s) } label: { Label("ToDoを追加", image: "CheckSquare") }
+        Button { memoSubject = s } label: { Label("メモを追加", image: "Notes") }
     }
 
     private func classesCard(_ m: TodayModel) -> some View {
@@ -476,9 +480,9 @@ struct MemoEditView: View {
             .navigationTitle(memo == nil ? "メモを追加" : "メモを編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CloseIconButton("やめる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    ConfirmIconButton("保存") { save() }
                 }
             }
             .alert("メモが空です", isPresented: $emptyAlert) {
