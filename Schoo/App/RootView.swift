@@ -21,20 +21,11 @@ struct RootView: View {
     /// タブバーとタイマーのぶんに足す余白（最後の行が隠れないように）
     private let extraBottom: CGFloat = 36
 
-    var body: some View {
-        @Bindable var router = router
+    private var layout: some View {
         let dimmed = router.showCapture
-        ZStack(alignment: .bottomLeading) {
+        return ZStack(alignment: .bottomLeading) {
             // タブの中身。切り替えはアニメーションしない（画面遷移だけ動かす）
-            ZStack {
-                ForEach(AppTab.allCases) { t in
-                    let on = router.tab == t
-                    content(t)
-                        .opacity(on ? 1 : 0)
-                        .allowsHitTesting(on)
-                        .accessibilityHidden(!on)
-                }
-            }
+            tabContent
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear.frame(height: keyboardUp ? 0 : barHeight + extraBottom)
             }
@@ -56,14 +47,7 @@ struct RootView: View {
             }
 
             // 取り込みボタンだけは、入力中はキーボードの上へ動く
-            let visible = router.atRoot
-            CaptureMenu(onPick: pick)
-                .offset(x: -CaptureGeo.edge)
-                .padding(.bottom, keyboardUp ? 6 : barHeight - BottomBar.topPadding + 2)
-                .opacity(visible ? 1 : 0)
-                .allowsHitTesting(visible)
-                .accessibilityHidden(!visible)
-                .animation(.easeInOut(duration: 0.2), value: visible)
+            captureLayer
         }
         .animation(.easeOut(duration: 0.22), value: dimmed)
         .animation(.spring(response: 0.32, dampingFraction: 0.9), value: keyboardUp)
@@ -73,6 +57,11 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardUp = false
         }
+    }
+
+    var body: some View {
+        @Bindable var router = router
+        layout
         .onChange(of: router.atRoot) { _, v in if !v { router.showCapture = false } }
         .overlay(alignment: .top) {
             ToastView().padding(.top, 4)
@@ -104,6 +93,30 @@ struct RootView: View {
             if phase == .active { Reminders.refresh(allTasks) }
         }
         .onChange(of: timer.name) { _, v in UserDefaults.standard.set(v, forKey: "timer.name") }
+    }
+
+    private var captureLayer: some View {
+        let visible = router.atRoot
+        let bottom: CGFloat = keyboardUp ? 6 : barHeight - BottomBar.topPadding + 2
+        return CaptureMenu(onPick: pick)
+            .offset(x: -CaptureGeo.edge)
+            .padding(.bottom, bottom)
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
+            .animation(.easeInOut(duration: 0.2), value: visible)
+    }
+
+    private var tabContent: some View {
+        ZStack {
+            ForEach(AppTab.allCases) { t in
+                let on = router.tab == t
+                content(t)
+                    .opacity(on ? 1 : 0)
+                    .allowsHitTesting(on)
+                    .accessibilityHidden(!on)
+            }
+        }
     }
 
     @ViewBuilder

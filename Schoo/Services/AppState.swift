@@ -38,6 +38,9 @@ final class Router {
     var showTimer = false
     /// 選択中のタブをもう一度押した回数（トップへ戻す合図）
     var reselect: [AppTab: Int] = [:]
+    /// タブごとに、いま何画面ぶん奥へ進んでいるか（0 なら一覧）
+    var depth: [AppTab: Int] = [:]
+    var atRoot: Bool { (depth[tab] ?? 0) == 0 }
 
     func select(_ t: AppTab) {
         if tab == t {
